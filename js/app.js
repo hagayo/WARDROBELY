@@ -101,4 +101,11 @@ async function start() {
   }
   render(groups);
 }
-start().catch(()=>{statusLine.hidden=false;statusLine.textContent='טעינת הלוקים נכשלה';});
+start().catch(error => {
+  console.error('WARDROBELY', error);
+  statusLine.hidden = false;
+  const retry = document.createElement('button');
+  retry.textContent = 'ניסיון חוזר';
+  retry.onclick = () => location.reload();
+  statusLine.replaceChildren('טעינת הלוקים נכשלה ', retry);
+});

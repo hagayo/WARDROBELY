@@ -2,7 +2,7 @@
 body {margin:0; background:#faf8f3; color:#252c25; font:17px Arial,sans-serif}
 main {width:min(94%,1280px); margin:auto}
 header,nav,.tools {display:flex; align-items:center; justify-content:center}
-header {justify-content:space-between; padding:22px 0; border-bottom:1px solid #d8d7cd; gap:16px}
+header {flex-direction:row-reverse;justify-content:space-between; padding:22px 0; border-bottom:1px solid #d8d7cd; gap:16px}
 h1 {margin:0; font:normal clamp(28px,3.5vw,48px) Georgia,serif; letter-spacing:.04em}
 nav {background:#eceae1; border-radius:30px; padding:4px}
 nav a {text-decoration:none; color:inherit; padding:12px 22px; border-radius:24px; white-space:nowrap}
