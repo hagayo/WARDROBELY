@@ -1,3 +1,25 @@
+const whitePhotos = new Set([
+  "shirts/001-red-billabong.webp",
+  "shirts/002-purple-lakers.webp",
+  "shirts/003-navy-burgundy-gray.webp",
+  "shirts/004-pink-geometric.webp",
+  "shirts/005-black-billabong.webp",
+  "sweaters/001-gray-white-stripes.webp",
+  "coats/001-blue-hooded-gray-fur-lined.webp",
+  "pants/001-navy-plaid.webp",
+  "pants/002-shorts-light-blue.webp",
+  "pants/003-shorts-beige.webp",
+  "pants/004-shorts-orange-real-madrid-9.webp",
+  "pants/006-long-navy-straight.webp",
+  "pants/007-long-stone-pleated.webp",
+  "pants/008-long-dark-wide.webp",
+  "pants/009-long-terracotta.webp",
+  "pants/010-long-taupe-check.webp",
+  "shoes/001-tan-hiking-boots-orange-laces.webp",
+  "shoes/002-nike-white-blue-multicolor.webp",
+  "shoes/003-columbia-black-mesh.webp",
+  "shoes/004-nike-gray-blue.webp"
+]);
 const $ = selector => document.querySelector(selector);
 const requested = new URLSearchParams(location.search).get('view');
 const tabs = [...document.querySelectorAll("nav button[data-page]")];
@@ -31,7 +53,11 @@ function card({batch,format,id,label,date}) {
   image.alt = label || 'לוק ' + id;
   image.loading = 'lazy';
   link.href = 'archive/' + batch + '/outfit-' + id + '.' + format;
-  image.src = link.href;
+  image.addEventListener('error', () => {
+        link.href = original;
+        image.src = original;
+      }, {once:true});
+      image.src = link.href;
   link.append(image);
   article.append(link);
   if (page === 'today') {
@@ -90,7 +116,10 @@ function showItems(catalog) {
     grid.className = 'items';
     names.forEach((name,i) => {
       const link = document.createElement('a');
-      link.href = 'wardrobe/' + folder + '/' + encodeURIComponent(name);
+      const original = 'wardrobe/' + folder + '/' + encodeURIComponent(name);
+      link.href = whitePhotos.has(folder + '/' + name)
+        ? 'wardrobe/white/' + folder + '/' + encodeURIComponent(name)
+        : original;
       const image = new Image();
       image.loading = 'lazy';
       image.alt = title + ' · ' + (i+1);
