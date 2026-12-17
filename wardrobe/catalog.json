@@ -6,7 +6,9 @@
     "004-pink-geometric.webp",
     "005-black-billabong.webp"
   ],
-  "coats": [],
+  "coats": [
+    "001-blue-hooded-gray-fur-lined.webp"
+  ],
   "pants": [
     "001-navy-plaid.webp",
     "002-shorts-light-blue.webp",
