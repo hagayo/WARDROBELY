@@ -1,30 +1,50 @@
 <!doctype html>
 <html lang="he" dir="rtl">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>WARDROBELY</title>
-  <link rel="stylesheet" href="css/style.css?v=20261217-6">
-  <script defer src="js/app.js?v=20261217-6"></script>
-</head>
-<body>
-  <main>
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>WARDROBELY</title>
+    <link rel="stylesheet" href="css/style.css?v=20261217-7" />
+    <script defer src="js/app.js?v=20261217-7"></script>
+  </head>
+  <body>
     <header>
       <h1>WARDROBELY</h1>
       <nav aria-label="תפריט ראשי">
-        <button type="button" data-page="today">הלוק היומי</button>
-        <button type="button" data-page="search">חיפוש לוק</button>
-        <button type="button" data-page="archive">ארכיון</button>
-        <button type="button" data-page="items">הפריטים שלי</button>
+        <button type="button" aria-controls="today" data-page="today">
+          הלוק היומי
+        </button>
+        <button type="button" aria-controls="search" data-page="search">
+          חיפוש לוק
+        </button>
+        <button type="button" aria-controls="archive" data-page="archive">
+          ארכיון
+        </button>
+        <button type="button" aria-controls="items" data-page="items">
+          הפריטים שלי
+        </button>
       </nav>
     </header>
-    <div class="tools">
-      <time hidden></time>
-      <input hidden type="search" aria-label="חיפוש לפי פריט, צבע או מותג" placeholder="חיפוש לפי פריט, צבע או מותג">
-      <label hidden>בחירת תאריך <select></select></label>
-    </div>
-    <p role="status">טוען…</p>
-    <div id="looks"></div>
-  </main>
-</body>
+    <main>
+      <div class="tools">
+        <time hidden></time>
+        <input
+          hidden
+          type="search"
+          aria-label="חיפוש לפי פריט, צבע או מותג"
+          placeholder="חיפוש לפי פריט, צבע או מותג"
+        />
+        <label hidden
+          >בחירת תאריך
+          <select></select
+        ></label>
+      </div>
+      <p role="status">טוען…</p>
+      <div id="today" hidden></div>
+      <div id="search" hidden></div>
+      <div id="archive" hidden></div>
+      <div id="items" hidden></div>
+      <dialog aria-label="תמונה מוגדלת"><img alt="" /></dialog>
+    </main>
+  </body>
 </html>
