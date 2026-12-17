@@ -13,7 +13,12 @@
     "003-shorts-beige.webp",
     "004-shorts-orange-real-madrid-9.webp"
   ],
-  "shoes": [],
+  "shoes": [
+    "001-tan-hiking-boots-orange-laces.webp",
+    "002-nike-white-blue-multicolor.webp",
+    "003-columbia-black-mesh.webp",
+    "004-nike-gray-blue.webp"
+  ],
   "sweaters": [
     "001-gray-white-stripes.webp"
   ]
