@@ -1,101 +1,104 @@
-const gallery = document.querySelector('section');
-const message = document.querySelector('[role=status]');
-const clock = document.querySelector('time');
+const $ = selector => document.querySelector(selector);
+const requested = new URLSearchParams(location.search).get('view');
+const page = ['archive','search'].includes(requested) ? requested : 'today';
+const tab = $('[data-page="' + page + '"]');
+tab.setAttribute('aria-current', 'page');
+document.title = tab.textContent + ' | WARDROBELY';
+const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jerusalem'}).format(new Date());
+const key = 'wardrobely:' + today;
+const statusLine = $('[role=status]');
+const dates = $('select');
+const search = $('input');
+let chosen;
+try { chosen = localStorage.getItem(key); } catch {}
 
-async function showOutfits() {
-  const response = await fetch('today.json', {cache:'no-store'});
-  if (!response.ok) throw new Error('Missing manifest');
-  const {date, outfits, format, batch} = await response.json();
-  const today = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Jerusalem'}).format(new Date());
-  clock.dateTime = today;
-  clock.textContent = new Date(today+'T12:00:00Z').toLocaleDateString('he-IL', {
-    timeZone:'Asia/Jerusalem', weekday:'long', day:'numeric', month:'long'
-  });
-  if (date !== today || !outfits.length) {
-    message.textContent = 'עדיין אין הצעות להיום';
-    return;
+function dateLabel(date) {
+  return new Date(date+'T12:00:00Z').toLocaleDateString('he-IL',{dateStyle:'full',timeZone:'Asia/Jerusalem'});
+}
+function normalize(text) {
+  return text.toLowerCase().replace(/['’׳]/g,'').replace(/ם/g,'מ').replace(/ן/g,'נ').trim();
+}
+function selectLook(value) {
+  chosen = value;
+  for (const button of document.querySelectorAll('article button')) {
+    const active = button.value === chosen;
+    button.setAttribute('aria-pressed', String(active));
+    button.textContent = active ? '✓ הבחירה שלי' : 'בחירת הלוק';
   }
-  const key = 'wardrobely:' + (batch && !batch.endsWith('-01') ? batch : today);
-  const choices = new Map();
-  function select(id) {
-    for (const [number, button] of choices) {
-      const active = number === id;
-      button.setAttribute('aria-pressed', String(active));
-      button.lastElementChild.textContent = active ? '✓ הבחירה שלי' : 'בחירה';
-    }
-  }
-  for (const id of new Set(outfits)) {
-    if (![1,2,3].includes(id)) continue;
+}
+function card({batch,format,id,label,date}) {
+  const article = document.createElement('article');
+  const link = document.createElement('a');
+  const image = new Image();
+  image.alt = label || 'לוק ' + id;
+  image.loading = 'lazy';
+  link.href = 'archive/' + batch + '/outfit-' + id + '.' + format;
+  image.src = link.href;
+  link.append(image);
+  article.append(link);
+  if (page === 'today') {
     const button = document.createElement('button');
-    button.setAttribute('aria-label', 'שילוב ' + id);
-    const image = new Image();
-    image.alt = 'שילוב ' + id;
-    image.onerror = () => {
-      choices.delete(id);
-      button.remove();
-      if (!choices.size) {
-        message.hidden = false;
-        message.textContent = 'לא ניתן לטעון את התמונות';
-      }
-    };
-    image.src = outfitUrl({batch, date, format}, id);
-    button.append(image, document.createElement('span'));
+    button.value = batch === date+'-01' ? String(id) : batch+'/'+id;
+    button.setAttribute('aria-label','בחירת הלוק: '+image.alt);
     button.onclick = () => {
-      select(id);
-      try { localStorage.setItem(key, String(id)); }
-      catch { message.hidden = false; message.textContent = 'הבחירה תישמר רק עד לרענון'; }
+      selectLook(button.value);
+      try { localStorage.setItem(key,chosen); }
+      catch { statusLine.hidden=false; statusLine.textContent='הבחירה תישמר עד לרענון'; }
     };
-    choices.set(id, button);
-    gallery.append(button);
+    article.append(button);
   }
-  if (!choices.size) throw new Error('Invalid outfits');
-  message.hidden = true;
-  let selected;
-  try { selected = Number(localStorage.getItem(key)); } catch {}
-  select(selected);
+  return article;
 }
-
-function outfitUrl({batch, date, format}, id) {
-  if (batch && !/^\d{4}-\d{2}-\d{2}-\d+$/.test(batch)) throw Error('Bad batch');
-  const folder = batch ? 'archive/' + batch : 'daily';
-  return folder + '/outfit-' + id + (format === 'png' ? '.png' : '.webp') + (batch ? '' : '?v=' + date);
-}
-
-async function showHistory() {
-  document.title = 'ארכיון | WARDROBELY';
-  const link = document.querySelector('header a');
-  link.href = './';
-  link.textContent = 'היום';
-  clock.remove();
-  gallery.remove();
-  const response = await fetch('archive/index.json', {cache:'no-store'});
-  if (!response.ok) throw Error('Missing history');
-  const batches = await response.json();
-  const history = document.getElementById('history');
-  const formatter = new Intl.DateTimeFormat('he-IL', {dateStyle:'long', timeZone:'Asia/Jerusalem'});
-  let lastDate;
-  for (const entry of batches.sort((a,b) => b.batch.localeCompare(a.batch, 'en', {numeric:true}))) {
-    if (entry.date !== lastDate) {
-      const title = document.createElement('h2');
-      title.textContent = formatter.format(new Date(entry.date + 'T12:00:00Z'));
-      history.append(title);
-      lastDate = entry.date;
+function render(groups) {
+  const words = normalize(search.value).split(/\s+/);
+  const phrase = words.join(' ');
+  const exact = page === 'search' && words.length > 1 &&
+    [...groups.values()].some(items => items.some(item => item.keywords.includes(phrase)));
+  const root = $('#looks');
+  root.replaceChildren();
+  for (const [date,items] of groups) {
+    if (page === 'today' && date !== today) continue;
+    if (page === 'archive' && date !== dates.value) continue;
+    const matches = items.filter(item => exact ? item.keywords.includes(phrase) : words.every(word => item.keywords.includes(word)));
+    if (!matches.length) continue;
+    if (page === 'search') {
+      const heading = document.createElement('h2');
+      heading.textContent = dateLabel(date);
+      root.append(heading);
     }
     const row = document.createElement('section');
-    for (const id of entry.outfits) {
-      const anchor = document.createElement('a');
-      anchor.href = outfitUrl(entry, id);
-      const image = new Image();
-      image.loading = 'lazy';
-      image.alt = 'שילוב ' + id + ' בתאריך ' + entry.date;
-      image.src = anchor.href;
-      anchor.append(image);
-      row.append(anchor);
-    }
-    history.append(row);
+    row.append(...matches.map(card));
+    root.append(row);
   }
-  message.hidden = !!history.childElementCount;
-  message.textContent = 'הארכיון עדיין ריק';
+  statusLine.hidden = root.childElementCount > 0;
+  statusLine.textContent = page === 'today' ? 'עדיין אין הצעות להיום' : 'לא נמצאו לוקים';
+  if (page === 'today') selectLook(chosen);
 }
-
-(new URLSearchParams(location.search).get('view') === 'archive' ? showHistory() : showOutfits()).catch(() => { message.textContent = 'טעינת הגלריה נכשלה'; });
+async function start() {
+  const response = await fetch('archive/index.json',{cache:'no-store'});
+  if (!response.ok) throw Error('Archive unavailable');
+  const batches = await response.json();
+  const groups = new Map();
+  for (const entry of batches.sort((a,b)=>b.batch.localeCompare(a.batch,'en',{numeric:true}))) {
+    const {date,batch,format,outfits,labels} = entry;
+    if (!/^\d{4}-\d{2}-\d{2}-\d+$/.test(batch) || !['png','webp'].includes(format)) continue;
+    if (!groups.has(date)) groups.set(date,[]);
+    outfits.forEach((id,i)=>{
+      const label = labels?.[i] || '';
+      if (Number.isInteger(id)) groups.get(date).push({date,batch,format,id,label,keywords:normalize(label+' '+date+' '+dateLabel(date))});
+    });
+  }
+  if (page === 'today') {
+    $('time').hidden = false;
+    $('time').textContent = dateLabel(today);
+  } else if (page === 'search') {
+    search.hidden = false;
+    search.oninput = () => render(groups);
+  } else {
+    $('label').hidden = false;
+    for (const date of groups.keys()) dates.add(new Option(dateLabel(date),date));
+    dates.onchange = () => render(groups);
+  }
+  render(groups);
+}
+start().catch(()=>{statusLine.hidden=false;statusLine.textContent='טעינת הלוקים נכשלה';});

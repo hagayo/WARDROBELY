@@ -9,10 +9,21 @@
 </head>
 <body>
   <main>
-    <header><h1>WARDROBELY</h1><time></time><a href="?view=archive">ארכיון</a></header>
+    <header>
+      <h1>WARDROBELY</h1>
+      <nav aria-label="תפריט ראשי">
+        <a href="./" data-page="today">הלוק היומי</a>
+        <a href="?view=search" data-page="search">חיפוש לוק</a>
+        <a href="?view=archive" data-page="archive">ארכיון</a>
+      </nav>
+    </header>
+    <div class="tools">
+      <time hidden></time>
+      <input hidden type="search" aria-label="חיפוש לפי פריט, צבע או מותג" placeholder="חיפוש לפי פריט, צבע או מותג">
+      <label hidden>בחירת תאריך <select></select></label>
+    </div>
     <p role="status">טוען…</p>
-    <section aria-label="בחירת לבוש"></section>
-    <div id="history"></div>
+    <div id="looks"></div>
   </main>
 </body>
 </html>
