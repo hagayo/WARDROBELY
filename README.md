@@ -6,4 +6,8 @@ Daily target at 07:00 Israel time: three outfits based on the weather and the da
 
 Use profile/full-body.webp as the reference. Add individual garment photos to wardrobe/shirts, wardrobe/coats, wardrobe/pants and wardrobe/shoes. All photos in this repository are public.
 
-Publish the generated daily/outfit-1.png through daily/outfit-3.png together with today.json in one commit. Set date to the Israel calendar date (YYYY-MM-DD), format to png and outfits to the available numeric IDs. Never duplicate a combination to fill empty slots.
+## Publishing looks
+
+Use a new batch ID YYYY-MM-DD-NN (Israel date, sequence starting at 01) on each publication, including same-day retries with different images. Store each PNG once under archive/<batch>/outfit-<id>.png. Copy the new today.json object into the archive/index.json array, preserving every prior entry and image. Commit both manifests and images together. Never reuse a batch ID. A look is uniquely identified by batch and numeric outfit ID. Do not publish calendar details or feedback.
+
+Example: {"date":"2026-12-17","batch":"2026-12-17-01","format":"png","outfits":[1,2,3]}

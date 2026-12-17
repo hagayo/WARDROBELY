@@ -1,4 +1,3 @@
-// Publish today.json with date YYYY-MM-DD and outfits [1,2,3] alongside daily/outfit-N.webp.
 const gallery = document.querySelector('section');
 const message = document.querySelector('[role=status]');
 const clock = document.querySelector('time');
@@ -6,7 +5,7 @@ const clock = document.querySelector('time');
 async function showOutfits() {
   const response = await fetch('today.json', {cache:'no-store'});
   if (!response.ok) throw new Error('Missing manifest');
-  const {date, outfits, format} = await response.json();
+  const {date, outfits, format, batch} = await response.json();
   const today = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Jerusalem'}).format(new Date());
   clock.dateTime = today;
   clock.textContent = new Date(today+'T12:00:00Z').toLocaleDateString('he-IL', {
@@ -16,7 +15,7 @@ async function showOutfits() {
     message.textContent = 'עדיין אין הצעות להיום';
     return;
   }
-  const key = 'wardrobely:' + today;
+  const key = 'wardrobely:' + (batch && !batch.endsWith('-01') ? batch : today);
   const choices = new Map();
   function select(id) {
     for (const [number, button] of choices) {
@@ -39,7 +38,7 @@ async function showOutfits() {
         message.textContent = 'לא ניתן לטעון את התמונות';
       }
     };
-    image.src = 'daily/outfit-' + id + (format === 'png' ? '.png?v=' : '.webp?v=') + today;
+    image.src = outfitUrl({batch, date, format}, id);
     button.append(image, document.createElement('span'));
     button.onclick = () => {
       select(id);
@@ -56,4 +55,47 @@ async function showOutfits() {
   select(selected);
 }
 
-showOutfits().catch(() => { message.textContent = 'טעינת הגלריה נכשלה'; });
+function outfitUrl({batch, date, format}, id) {
+  if (batch && !/^\d{4}-\d{2}-\d{2}-\d+$/.test(batch)) throw Error('Bad batch');
+  const folder = batch ? 'archive/' + batch : 'daily';
+  return folder + '/outfit-' + id + (format === 'png' ? '.png' : '.webp') + (batch ? '' : '?v=' + date);
+}
+
+async function showHistory() {
+  document.title = 'ארכיון | WARDROBELY';
+  const link = document.querySelector('header a');
+  link.href = './';
+  link.textContent = 'היום';
+  clock.remove();
+  gallery.remove();
+  const response = await fetch('archive/index.json', {cache:'no-store'});
+  if (!response.ok) throw Error('Missing history');
+  const batches = await response.json();
+  const history = document.getElementById('history');
+  const formatter = new Intl.DateTimeFormat('he-IL', {dateStyle:'long', timeZone:'Asia/Jerusalem'});
+  let lastDate;
+  for (const entry of batches.sort((a,b) => b.batch.localeCompare(a.batch, 'en', {numeric:true}))) {
+    if (entry.date !== lastDate) {
+      const title = document.createElement('h2');
+      title.textContent = formatter.format(new Date(entry.date + 'T12:00:00Z'));
+      history.append(title);
+      lastDate = entry.date;
+    }
+    const row = document.createElement('section');
+    for (const id of entry.outfits) {
+      const anchor = document.createElement('a');
+      anchor.href = outfitUrl(entry, id);
+      const image = new Image();
+      image.loading = 'lazy';
+      image.alt = 'שילוב ' + id + ' בתאריך ' + entry.date;
+      image.src = anchor.href;
+      anchor.append(image);
+      row.append(anchor);
+    }
+    history.append(row);
+  }
+  message.hidden = !!history.childElementCount;
+  message.textContent = 'הארכיון עדיין ריק';
+}
+
+(new URLSearchParams(location.search).get('view') === 'archive' ? showHistory() : showOutfits()).catch(() => { message.textContent = 'טעינת הגלריה נכשלה'; });

@@ -12,3 +12,13 @@ button:hover { background:#ebe8df }
 button[aria-pressed=true] { background:#234534; color:white; outline:3px solid #234534 }
 button:focus-visible { outline:3px solid #98510c; outline-offset:5px }
 @media(max-width:760px){ section { grid-template-columns:repeat(2,1fr) } }
+
+header time { margin-inline-start:auto }
+header a { border:1px solid #93998c; border-radius:24px; padding:8px 18px; color:inherit; text-decoration:none }
+header a:hover { background:#ebe8df }
+h2 { margin:28px 0 12px; font-size:19px; font-weight:500 }
+#history section { margin:0 0 24px }
+#history img { display:block; border-radius:10px }
+#history a { color:inherit }
+#history a:hover { outline:2px solid #234534; border-radius:10px }
+@media(max-width:760px){ header time { order:3; width:100% } #history section { grid-template-columns:repeat(3,1fr) } }
