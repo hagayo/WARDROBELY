@@ -5,8 +5,8 @@ header,nav,.tools {display:flex; align-items:center; justify-content:center}
 header {flex-direction:row-reverse;justify-content:space-between; padding:22px 0; border-bottom:1px solid #d8d7cd; gap:16px}
 h1 {margin:0; font:normal clamp(28px,3.5vw,48px) Georgia,serif; letter-spacing:.04em}
 nav {background:#eceae1; border-radius:30px; padding:4px}
-nav a {text-decoration:none; color:inherit; padding:12px 22px; border-radius:24px; white-space:nowrap}
-nav a:hover, button:hover {background:#dedfd2}
+nav button {background:transparent;border:0; color:inherit; padding:12px 22px; border-radius:24px; white-space:nowrap}
+nav button:hover, button:hover {background:#dedfd2}
 nav [aria-current=page],button[aria-pressed=true] {background:#214638; color:white}
 .tools {margin:18px 0}
 input,select,button {font:inherit; color:inherit; background:white; border:1px solid #cecec2; padding:11px 16px; border-radius:22px}
@@ -23,7 +23,7 @@ h2 {font-size:18px}
 @media(max-width:800px){
  header {flex-direction:column;padding:16px 0}
  nav {width:100%;max-width:450px}
- nav a {flex:1;text-align:center;font-size:16px;padding:13px 2px}
+ nav button {flex:1;text-align:center;font-size:16px;padding:13px 2px}
  section,section:has(>article:nth-child(3):last-child){grid-template-columns:repeat(2,minmax(0,1fr))}
  button {font-size:16px;padding:11px 2px}
 }
@@ -34,7 +34,7 @@ h2 {font-size:18px}
 @media(max-width:960px){
  header {flex-direction:column;padding:16px 0}
  nav {width:100%;max-width:510px}
- nav a {flex:auto;text-align:center;font-size:clamp(14px,4vw,16px);padding:13px 1px}
+ nav button {flex:auto;text-align:center;font-size:clamp(14px,4vw,16px);padding:13px 1px}
  .items {grid-template-columns:repeat(auto-fill,minmax(135px,1fr));gap:8px}
 }
 @media(max-width:340px){nav {display:grid;grid-template-columns:1fr 1fr;border-radius:18px}}

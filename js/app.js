@@ -1,9 +1,7 @@
 const $ = selector => document.querySelector(selector);
 const requested = new URLSearchParams(location.search).get('view');
-const page = ['archive','search','items'].includes(requested) ? requested : 'today';
-const tab = $('[data-page="' + page + '"]');
-tab.setAttribute('aria-current', 'page');
-document.title = tab.textContent + ' | WARDROBELY';
+const tabs = [...document.querySelectorAll("nav button[data-page]")];
+let page;
 const today = new Intl.DateTimeFormat('sv-SE',{timeZone:'Asia/Jerusalem'}).format(new Date());
 const key = 'wardrobely:' + today;
 const statusLine = $('[role=status]');
@@ -50,7 +48,7 @@ function card({batch,format,id,label,date}) {
   return article;
 }
 function render(groups) {
-  const words = normalize(search.value).split(/\s+/);
+  const words = normalize(page === 'search' ? search.value : '').split(/\s+/);
   const phrase = words.join(' ');
   const exact = page === 'search' && words.length > 1 &&
     [...groups.values()].some(items => items.some(item => item.keywords.includes(phrase)));
@@ -74,10 +72,7 @@ function render(groups) {
   statusLine.textContent = page === 'today' ? 'עדיין אין הצעות להיום' : 'לא נמצאו לוקים';
   if (page === 'today') selectLook(chosen);
 }
-async function showItems() {
-  const response = await fetch('wardrobe/catalog.json', {cache:'no-store'});
-  if (!response.ok) throw Error('Catalog unavailable');
-  const catalog = await response.json();
+function showItems(catalog) {
   const root = $('#looks');
   const shorts = name => name.includes('-shorts-');
   const groups = [
@@ -109,11 +104,7 @@ async function showItems() {
   statusLine.textContent = 'אין עדיין פריטים';
 }
 
-async function start() {
-  if (page === 'items') return showItems();
-  const response = await fetch('archive/index.json',{cache:'no-store'});
-  if (!response.ok) throw Error('Archive unavailable');
-  const batches = await response.json();
+function indexLooks(batches) {
   const groups = new Map();
   for (const entry of batches.sort((a,b)=>b.batch.localeCompare(a.batch,'en',{numeric:true}))) {
     const {date,batch,format,outfits,labels} = entry;
@@ -124,24 +115,58 @@ async function start() {
       if (Number.isInteger(id)) groups.get(date).push({date,batch,format,id,label,keywords:normalize(label+' '+date+' '+dateLabel(date))});
     });
   }
-  if (page === 'today') {
-    $('time').hidden = false;
-    $('time').textContent = dateLabel(today);
-  } else if (page === 'search') {
-    search.hidden = false;
-    search.oninput = () => render(groups);
-  } else {
-    $('label').hidden = false;
-    for (const date of groups.keys()) dates.add(new Option(dateLabel(date),date));
-    dates.onchange = () => render(groups);
-  }
-  render(groups);
+  return groups;
 }
-start().catch(error => {
-  console.error('WARDROBELY', error);
+
+let activeRequest;
+async function switchView(tab) {
+  activeRequest?.abort();
+  const request = new AbortController();
+  activeRequest = request;
+  page = tab.dataset.page;
+  for (const button of tabs) {
+    if (button === tab) button.setAttribute('aria-current','page');
+    else button.removeAttribute('aria-current');
+  }
+  document.title = tab.textContent + ' | WARDROBELY';
+  $('time').hidden = search.hidden = $('label').hidden = true;
+  $('#looks').replaceChildren();
   statusLine.hidden = false;
-  const retry = document.createElement('button');
-  retry.textContent = 'ניסיון חוזר';
-  retry.onclick = () => location.reload();
-  statusLine.replaceChildren(page === 'items' ? 'טעינת הפריטים נכשלה ' : 'טעינת הלוקים נכשלה ', retry);
-});
+  statusLine.textContent = 'טוען…';
+  try {
+    const path = page === 'items' ? 'wardrobe/catalog.json' : 'archive/index.json';
+    const response = await fetch(path,{cache:'no-store', signal:request.signal});
+    if (!response.ok) throw Error('HTTP ' + response.status);
+    const data = await response.json();
+    if (request.signal.aborted) return;
+    if (page === 'items') return showItems(data);
+    const groups = indexLooks(data);
+    if (page === 'today') {
+      $('time').hidden = false;
+      $('time').textContent = dateLabel(today);
+    } else if (page === 'search') {
+      search.hidden = false;
+      search.oninput = () => render(groups);
+    } else {
+      const previous = dates.value;
+      dates.replaceChildren();
+      for (const date of groups.keys()) dates.add(new Option(dateLabel(date),date));
+      if (groups.has(previous)) dates.value = previous;
+      $('label').hidden = false;
+      dates.onchange = () => render(groups);
+    }
+    render(groups);
+  } catch (error) {
+    if (request.signal.aborted) return;
+    console.error('WARDROBELY', error);
+    const retry = document.createElement('button');
+    retry.textContent = 'ניסיון חוזר';
+    retry.onclick = () => switchView(tab);
+    statusLine.hidden = false;
+    statusLine.replaceChildren(page === 'items' ? 'טעינת הפריטים נכשלה ' : 'טעינת הלוקים נכשלה ', retry);
+  }
+}
+
+for (const tab of tabs) tab.onclick = () => switchView(tab);
+// Honor existing bookmarks only on initial load.
+switchView(tabs.find(tab => tab.dataset.page === requested) || tabs[0]);
