@@ -1,6 +1,6 @@
 const $ = selector => document.querySelector(selector);
 const requested = new URLSearchParams(location.search).get('view');
-const page = ['archive','search'].includes(requested) ? requested : 'today';
+const page = ['archive','search','items'].includes(requested) ? requested : 'today';
 const tab = $('[data-page="' + page + '"]');
 tab.setAttribute('aria-current', 'page');
 document.title = tab.textContent + ' | WARDROBELY';
@@ -74,7 +74,43 @@ function render(groups) {
   statusLine.textContent = page === 'today' ? 'עדיין אין הצעות להיום' : 'לא נמצאו לוקים';
   if (page === 'today') selectLook(chosen);
 }
+async function showItems() {
+  const response = await fetch('wardrobe/catalog.json', {cache:'no-store'});
+  if (!response.ok) throw Error('Catalog unavailable');
+  const catalog = await response.json();
+  const root = $('#looks');
+  const shorts = name => name.includes('-shorts-');
+  const groups = [
+    ['shirts','חולצות'], ['sweaters','סוודרים'], ['coats','מעילים'],
+    ['pants','מכנסיים ארוכים', name => !shorts(name)],
+    ['pants','מכנסיים קצרים', shorts], ['shoes','נעליים']
+  ];
+  for (const [folder,title,include] of groups) {
+    const files = catalog[folder] || [];
+    const names = include ? files.filter(include) : files;
+    if (!names.length) continue;
+    const heading = document.createElement('h2');
+    heading.textContent = title;
+    const grid = document.createElement('div');
+    grid.className = 'items';
+    names.forEach((name,i) => {
+      const link = document.createElement('a');
+      link.href = 'wardrobe/' + folder + '/' + encodeURIComponent(name);
+      const image = new Image();
+      image.loading = 'lazy';
+      image.alt = title + ' · ' + (i+1);
+      image.src = link.href;
+      link.append(image);
+      grid.append(link);
+    });
+    root.append(heading,grid);
+  }
+  statusLine.hidden = root.childElementCount > 0;
+  statusLine.textContent = 'אין עדיין פריטים';
+}
+
 async function start() {
+  if (page === 'items') return showItems();
   const response = await fetch('archive/index.json',{cache:'no-store'});
   if (!response.ok) throw Error('Archive unavailable');
   const batches = await response.json();
@@ -107,5 +143,5 @@ start().catch(error => {
   const retry = document.createElement('button');
   retry.textContent = 'ניסיון חוזר';
   retry.onclick = () => location.reload();
-  statusLine.replaceChildren('טעינת הלוקים נכשלה ', retry);
+  statusLine.replaceChildren(page === 'items' ? 'טעינת הפריטים נכשלה ' : 'טעינת הלוקים נכשלה ', retry);
 });
