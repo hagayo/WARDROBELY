@@ -7,13 +7,15 @@
     "005-black-billabong.webp"
   ],
   "coats": [
-    "001-blue-hooded-gray-fur-lined.webp"
+    "001-blue-hooded-gray-fur-lined.webp",
+    "002-red-hooded-white-fur-lined-generated.png"
   ],
   "pants": [
     "001-navy-plaid.webp",
     "002-shorts-light-blue.webp",
     "003-shorts-beige.webp",
-    "004-shorts-orange-real-madrid-9.webp"
+    "004-shorts-orange-real-madrid-9.webp",
+    "005-long-light-blue-jeans-generated.png"
   ],
   "shoes": [
     "001-tan-hiking-boots-orange-laces.webp",
