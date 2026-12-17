@@ -6,7 +6,7 @@ const clock = document.querySelector('time');
 async function showOutfits() {
   const response = await fetch('today.json', {cache:'no-store'});
   if (!response.ok) throw new Error('Missing manifest');
-  const {date, outfits} = await response.json();
+  const {date, outfits, format} = await response.json();
   const today = new Intl.DateTimeFormat('sv-SE', {timeZone:'Asia/Jerusalem'}).format(new Date());
   clock.dateTime = today;
   clock.textContent = new Date(today+'T12:00:00Z').toLocaleDateString('he-IL', {
@@ -39,7 +39,7 @@ async function showOutfits() {
         message.textContent = 'לא ניתן לטעון את התמונות';
       }
     };
-    image.src = 'daily/outfit-' + id + '.webp?v=' + today;
+    image.src = 'daily/outfit-' + id + (format === 'png' ? '.png?v=' : '.webp?v=') + today;
     button.append(image, document.createElement('span'));
     button.onclick = () => {
       select(id);
