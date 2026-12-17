@@ -1,6 +1,10 @@
 {
   "shirts": [
-    "001-red-billabong.webp"
+    "001-red-billabong.webp",
+    "002-purple-lakers.webp",
+    "003-navy-burgundy-gray.webp",
+    "004-pink-geometric.webp",
+    "005-black-billabong.webp"
   ],
   "coats": [],
   "pants": [
@@ -9,5 +13,8 @@
     "003-shorts-beige.webp",
     "004-shorts-orange-real-madrid-9.webp"
   ],
-  "shoes": []
+  "shoes": [],
+  "sweaters": [
+    "001-gray-white-stripes.webp"
+  ]
 }
