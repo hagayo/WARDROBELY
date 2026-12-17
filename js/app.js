@@ -1,4 +1,4 @@
-// Publish today.json with date YYYY-MM-DD and outfits [1,2,3,4] alongside daily/outfit-N.webp.
+// Publish today.json with date YYYY-MM-DD and outfits [1,2,3] alongside daily/outfit-N.webp.
 const gallery = document.querySelector('section');
 const message = document.querySelector('[role=status]');
 const clock = document.querySelector('time');
@@ -26,7 +26,7 @@ async function showOutfits() {
     }
   }
   for (const id of new Set(outfits)) {
-    if (![1,2,3,4].includes(id)) continue;
+    if (![1,2,3].includes(id)) continue;
     const button = document.createElement('button');
     button.setAttribute('aria-label', 'שילוב ' + id);
     const image = new Image();
