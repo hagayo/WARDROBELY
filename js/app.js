@@ -139,6 +139,7 @@ function showItems(catalog) {
     names.forEach((name, i) => {
       const link = document.createElement('a');
       const original = 'wardrobe/' + folder + '/' + encodeURIComponent(name);
+      link.dataset.item = original;
       link.href = whitePhotos.has(folder + '/' + name)
         ? 'wardrobe/white/' + folder + '/' + encodeURIComponent(name)
         : original;
@@ -155,7 +156,8 @@ function showItems(catalog) {
           { once: true },
         );
       }
-      image.src = link.href;
+      image.src = sessionPhotos.get(original) || link.href;
+      if (sessionPhotos.has(original)) link.href = image.src;
       link.append(image);
       grid.append(link);
     });
@@ -179,21 +181,28 @@ function indexLooks(batches) {
     outfits.forEach((id, i) => {
       const label = labels?.[i] || '';
       if (Number.isInteger(id))
-        groups
-          .get(date)
-          .push({
-            date,
-            batch,
-            format,
-            id,
-            label,
-            keywords: normalize(label + ' ' + date + ' ' + dateLabel(date)),
-          });
+        groups.get(date).push({
+          date,
+          batch,
+          format,
+          id,
+          label,
+          keywords: normalize(label + ' ' + date + ' ' + dateLabel(date)),
+        });
     });
   }
   return groups;
 }
 
+const sessionPhotos = new Map();
+function registerItem(catalog, path, url) {
+  sessionPhotos.set(path, url);
+  sources.items.data = catalog;
+  const panel = $('#items');
+  panel.replaceChildren();
+  delete panel.dataset.ready;
+  display();
+}
 const panels = [...document.querySelectorAll('main > div[id]')];
 const sources = {
   looks: { path: 'archive/index.json', parse: indexLooks },
@@ -258,6 +267,7 @@ async function loadSource(source) {
 function switchView(tab) {
   if (page === tab.dataset.page) return;
   page = tab.dataset.page;
+  $('#add').hidden = page !== 'items';
   for (const button of tabs) {
     if (button === tab) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');

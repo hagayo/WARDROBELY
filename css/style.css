@@ -77,7 +77,7 @@ nav button {
   white-space: nowrap;
 }
 nav button::after {
-  content: "";
+  content: '';
   position: absolute;
   inset: auto 0 0;
   height: 3px;
@@ -113,7 +113,7 @@ h2 {
 time::before,
 time::after,
 h2::after {
-  content: "";
+  content: '';
   height: 1px;
   background: #c4b18e;
   width: clamp(24px, 6vw, 94px);
@@ -182,11 +182,11 @@ article button {
   font-weight: 600;
   min-height: 48px;
 }
-article button[aria-pressed="true"] {
+article button[aria-pressed='true'] {
   background: var(--pine);
   color: white;
 }
-#today article:has([aria-pressed="true"]) {
+#today article:has([aria-pressed='true']) {
   box-shadow: 0 0 0 2px var(--pine);
 }
 .items {
@@ -221,7 +221,7 @@ dialog img {
   nav button:not([aria-current]):hover::after {
     transform: scaleX(1);
   }
-  article button:not([aria-pressed=true]):hover {
+  article button:not([aria-pressed='true']):hover {
     background: #e2eee7;
   }
   .items a:hover {
@@ -289,4 +289,76 @@ dialog img {
     display: grid;
     grid-template-columns: 1fr 1fr;
   }
+}
+
+#add,
+#save,
+.picker {
+  background: var(--pine);
+  color: white;
+}
+#save:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+#upload {
+  background: white;
+  color: var(--pine);
+  cursor: auto;
+  width: min(94vw, 430px);
+  max-height: 94dvh;
+}
+#itemForm,
+#auth {
+  display: grid;
+  gap: 12px;
+}
+#itemForm {
+  padding: 20px;
+  grid-template-columns: minmax(0, 1fr);
+}
+#itemForm h2 {
+  margin: 0;
+}
+#itemForm footer {
+  display: flex;
+  justify-content: space-between;
+}
+.picker {
+  position: relative;
+  border-radius: 10px;
+  min-height: 44px;
+  cursor: pointer;
+}
+.picker input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.picker:focus-within {
+  outline: 2px solid var(--gold);
+}
+#result {
+  width: 100%;
+  height: 30dvh;
+  object-fit: contain;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+#threshold {
+  flex: 1;
+  padding: 0;
+  accent-color: var(--pine);
+}
+#notice:empty {
+  display: none;
+}
+#notice,
+#auth small {
+  font-size: 14px;
+}
+#access {
+  width: 100%;
 }

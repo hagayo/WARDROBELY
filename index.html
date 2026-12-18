@@ -4,8 +4,9 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>WARDROBELY</title>
-    <link rel="stylesheet" href="css/style.css?v=20261217-8" />
-    <script defer src="js/app.js?v=20261217-7"></script>
+    <link rel="stylesheet" href="css/style.css?v=20261218-1" />
+    <script defer src="js/app.js?v=20261218-1"></script>
+    <script defer src="js/upload.js?v=1"></script>
   </head>
   <body>
     <header>
@@ -27,7 +28,8 @@
     </header>
     <main>
       <div class="tools">
-        <time hidden></time>
+        <button id="add" hidden type="button">＋ הוספת פריט</button
+        ><time hidden></time>
         <input
           hidden
           type="search"
@@ -46,5 +48,51 @@
       <div id="items" hidden></div>
       <dialog aria-label="תמונה מוגדלת"><img alt="" /></dialog>
     </main>
+    <dialog id="upload" aria-labelledby="uploadTitle">
+      <form id="itemForm">
+        <h2 id="uploadTitle">הוספת פריט</h2>
+        <label class="picker"
+          >בחירת תמונה<input id="photo" type="file" accept="image/*" required
+        /></label>
+        <select id="category" aria-label="קטגוריה" required>
+          <option value="">בחירת קטגוריה</option>
+          <option value="shirts">חולצות</option>
+          <option value="sweaters">סוודרים</option>
+          <option value="coats">מעילים</option>
+          <option value="pants">מכנסיים ארוכים</option>
+          <option value="shorts">מכנסיים קצרים</option>
+          <option value="shoes">נעליים</option>
+        </select>
+        <canvas hidden id="result"></canvas>
+        <label id="adjust" hidden
+          >ניקוי רקע<input
+            type="range"
+            min="5"
+            max="95"
+            value="22"
+            id="threshold"
+        /></label>
+        <div role="status" id="notice"></div>
+        <div id="auth" hidden>
+          <label
+            >לשמירה במאגר הציבורי<input
+              type="password"
+              dir="ltr"
+              id="access"
+              placeholder="GitHub fine-grained token"
+              autocomplete="off"
+              disabled
+              required /></label
+          ><small
+            >הרשאת כתיבה ל־Contents במאגר WARDROBELY בלבד. האסימון לא
+            יישמר.</small
+          >
+        </div>
+        <footer>
+          <button type="button" id="cancel">ביטול</button
+          ><button id="save" disabled>שמירה בארון</button>
+        </footer>
+      </form>
+    </dialog>
   </body>
 </html>
