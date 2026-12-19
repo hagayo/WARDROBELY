@@ -1,25 +1,4 @@
-const whitePhotos = new Set([
-  'shirts/001-red-billabong.webp',
-  'shirts/002-purple-lakers.webp',
-  'shirts/003-navy-burgundy-gray.webp',
-  'shirts/004-pink-geometric.webp',
-  'shirts/005-black-billabong.webp',
-  'sweaters/001-gray-white-stripes.webp',
-  'coats/001-blue-hooded-gray-fur-lined.webp',
-  'pants/001-navy-plaid.webp',
-  'pants/002-shorts-light-blue.webp',
-  'pants/003-shorts-beige.webp',
-  'pants/004-shorts-orange-real-madrid-9.webp',
-  'pants/006-long-navy-straight.webp',
-  'pants/007-long-stone-pleated.webp',
-  'pants/008-long-dark-wide.webp',
-  'pants/009-long-terracotta.webp',
-  'pants/010-long-taupe-check.webp',
-  'shoes/001-tan-hiking-boots-orange-laces.webp',
-  'shoes/002-nike-white-blue-multicolor.webp',
-  'shoes/003-columbia-black-mesh.webp',
-  'shoes/004-nike-gray-blue.webp',
-]);
+const mediaRoot = 'https://wardrobely-worker.hagayo.workers.dev/';
 const $ = (selector) => document.querySelector(selector);
 const requested = new URLSearchParams(location.search).get('view');
 const tabs = [...document.querySelectorAll('nav button[data-page]')];
@@ -64,7 +43,7 @@ function card({ batch, format, id, label, date }) {
   const image = new Image();
   image.alt = label || 'לוק ' + id;
   image.loading = 'lazy';
-  link.href = 'archive/' + batch + '/outfit-' + id + '.' + format;
+  link.href = mediaRoot + 'archive/' + batch + '/outfit-' + id + '.' + format;
   image.src = link.href;
   link.append(image);
   article.append(link);
@@ -119,7 +98,7 @@ function render(groups) {
 }
 function showItems(catalog) {
   const root = document.getElementById(page);
-  const shorts = (name) => name.includes('-shorts-');
+  const shorts = (item) => item.sourceFilename.includes('-shorts-');
   const groups = [
     ['shirts', 'חולצות'],
     ['sweaters', 'סוודרים'],
@@ -129,35 +108,21 @@ function showItems(catalog) {
     ['shoes', 'נעליים'],
   ];
   for (const [folder, title, include] of groups) {
-    const files = catalog[folder] || [];
+    const files = catalog.items.filter(item => item.category === folder);
     const names = include ? files.filter(include) : files;
     if (!names.length) continue;
     const heading = document.createElement('h2');
     heading.textContent = title;
     const grid = document.createElement('div');
     grid.className = 'items';
-    names.forEach((name, i) => {
+    names.forEach((item, i) => {
       const link = document.createElement('a');
-      const original = 'wardrobe/' + folder + '/' + encodeURIComponent(name);
-      link.dataset.item = original;
-      link.href = whitePhotos.has(folder + '/' + name)
-        ? 'wardrobe/white/' + folder + '/' + encodeURIComponent(name)
-        : original;
+      link.dataset.item = item.id;
+      link.href = mediaRoot + item.image;
       const image = new Image();
       image.loading = 'lazy';
       image.alt = title + ' · ' + (i + 1);
-      if (link.href.includes('/white/')) {
-        image.addEventListener(
-          'error',
-          () => {
-            link.href = original;
-            image.src = original;
-          },
-          { once: true },
-        );
-      }
-      image.src = sessionPhotos.get(original) || link.href;
-      if (sessionPhotos.has(original)) link.href = image.src;
+      image.src = link.href;
       link.append(image);
       grid.append(link);
     });
@@ -174,7 +139,7 @@ function indexLooks(batches) {
     const { date, batch, format, outfits, labels } = entry;
     if (
       !/^\d{4}-\d{2}-\d{2}-\d+$/.test(batch) ||
-      !['png', 'webp'].includes(format)
+      !['png', 'webp', 'jpg'].includes(format)
     )
       continue;
     if (!groups.has(date)) groups.set(date, []);
@@ -194,15 +159,6 @@ function indexLooks(batches) {
   return groups;
 }
 
-const sessionPhotos = new Map();
-function registerItem(catalog, path, url) {
-  sessionPhotos.set(path, url);
-  sources.items.data = catalog;
-  const panel = $('#items');
-  panel.replaceChildren();
-  delete panel.dataset.ready;
-  display();
-}
 const panels = [...document.querySelectorAll('main > div[id]')];
 const sources = {
   looks: { path: 'archive/index.json', parse: indexLooks },
@@ -250,7 +206,7 @@ async function loadSource(source) {
   source.failed = false;
   if (source === sourceForPage()) display();
   try {
-    const response = await fetch(source.path, { cache: 'no-cache' });
+    const response = await fetch(mediaRoot + source.path, { cache: 'no-cache' });
     if (!response.ok) throw Error('HTTP ' + response.status);
     source.data = source.parse(await response.json());
     if (source === sources.looks) {
@@ -267,7 +223,7 @@ async function loadSource(source) {
 function switchView(tab) {
   if (page === tab.dataset.page) return;
   page = tab.dataset.page;
-  $('#add').hidden = page !== 'items';
+
   for (const button of tabs) {
     if (button === tab) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
