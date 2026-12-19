@@ -1,0 +1,16 @@
+{
+  "name": "wardrobely-worker",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node test.mjs",
+    "backfill": "node backfill.mjs"
+  },
+  "devDependencies": {
+    "miniflare": "4.20260730.0",
+    "sharp": "0.35.2",
+    "wrangler": "^4.0.0"
+  }
+}

@@ -98,7 +98,8 @@ function render(groups) {
 }
 function showItems(catalog) {
   const root = document.getElementById(page);
-  const shorts = (item) => item.sourceFilename.includes('-shorts-');
+  const shorts = (item) =>
+    item.shorts ?? item.sourceFilename?.includes('-shorts-');
   const groups = [
     ['shirts', 'חולצות'],
     ['sweaters', 'סוודרים'],
@@ -108,7 +109,7 @@ function showItems(catalog) {
     ['shoes', 'נעליים'],
   ];
   for (const [folder, title, include] of groups) {
-    const files = catalog.items.filter(item => item.category === folder);
+    const files = catalog.items.filter((item) => item.category === folder);
     const names = include ? files.filter(include) : files;
     if (!names.length) continue;
     const heading = document.createElement('h2');
@@ -206,7 +207,9 @@ async function loadSource(source) {
   source.failed = false;
   if (source === sourceForPage()) display();
   try {
-    const response = await fetch(mediaRoot + source.path, { cache: 'no-cache' });
+    const response = await fetch(mediaRoot + source.path, {
+      cache: 'no-cache',
+    });
     if (!response.ok) throw Error('HTTP ' + response.status);
     source.data = source.parse(await response.json());
     if (source === sources.looks) {
@@ -223,6 +226,7 @@ async function loadSource(source) {
 function switchView(tab) {
   if (page === tab.dataset.page) return;
   page = tab.dataset.page;
+  $('#add').hidden = page !== 'items';
 
   for (const button of tabs) {
     if (button === tab) button.setAttribute('aria-current', 'page');
@@ -250,3 +254,11 @@ dates.onchange = () => render(sources.looks.data);
 for (const tab of tabs) tab.onclick = () => switchView(tab);
 switchView(tabs.find((tab) => tab.dataset.page === requested) || tabs[0]);
 Object.values(sources).forEach(loadSource);
+
+function registerItem(catalog) {
+  sources.items.data = catalog;
+  const panel = $('#items');
+  panel.replaceChildren();
+  delete panel.dataset.ready;
+  display();
+}

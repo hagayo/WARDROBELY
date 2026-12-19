@@ -1,37 +1,105 @@
-import worker from './src/index.js';
+import { Miniflare } from 'miniflare';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
-import {createHash} from 'node:crypto';
-const files = new Map();
-const env = { WARDROBE_BUCKET: {
-  head:async key=>files.get(key),
-  get:async key=>files.get(key),
-  put:async (key,body,options)=>{
-    assert.equal(options.onlyIf.etagDoesNotMatch,'*');
-    if(files.has(key)) return null;
-    files.set(key,{body,httpEtag:'"test"'});
-    return {};
-  }
-}};
-const call=(path,opts)=>worker.fetch(new Request('https://example.org/'+path,opts),env);
-const put=(key,body)=>call('import/'+key,{method:'PUT',body,headers:{
- 'Content-Type':key.endsWith('.jpg')?'image/jpeg':'application/json','Content-Length':String(body.length)
-}});
-assert.equal((await call('health')).status,200);
-assert.equal((await put('unknown.jpg',Buffer.from('x'))).status,404);
-const source=readFileSync(new URL('./src/index.js',import.meta.url),'utf8');
-const manifest=JSON.parse(source.split('const migrationFiles = ')[1].trim().slice(0,-1));
-for(const [key,[size,hash]] of Object.entries(manifest)){
- assert.equal((await call(key)).status,404);
- assert.equal((await put(key,Buffer.alloc(1))).status,400);
- assert.equal((await put(key,Buffer.alloc(size))).status,403);
- if(!process.argv[2]) continue;
- const body=readFileSync(process.argv[2]+'/'+key);
- assert.equal(createHash('sha256').update(body).digest('hex'),hash);
- assert.equal((await put(key,body)).status,201);
- assert.equal((await put(key,body)).status,412);
- const downloaded=await call(key);
- assert.equal(downloaded.status,200);
- assert.deepEqual(Buffer.from(await downloaded.arrayBuffer()),body);
+import { randomUUID } from 'node:crypto';
+import { readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+const owner = randomUUID(),
+  publisher = randomUUID();
+const worker = new Miniflare({
+  modules: true,
+  scriptPath: fileURLToPath(new URL('./src/index.js', import.meta.url)),
+  compatibilityDate: '2026-06-01',
+  bindings: { WARDROBE_ADMIN_TOKEN: owner, LOOK_PUBLISH_TOKEN: publisher },
+  r2Buckets: ['WARDROBE_BUCKET'],
+});
+async function call(path, status, method = 'GET', token, body) {
+  const headers = token ? { Authorization: 'Bearer ' + token } : {};
+  const r = await fetch(new URL(path, await worker.ready), {
+    method,
+    headers,
+    body,
+  });
+  const result = await r.text();
+  assert.equal(
+    r.status,
+    status,
+    path + ' ' + r.status + ' ' + result.slice(0, 90),
+  );
+  return result.startsWith('{') || result.startsWith('[')
+    ? JSON.parse(result)
+    : result;
 }
-console.log('Checked',Object.keys(manifest).length,'keys, verified',files.size,'round trips');
+try {
+  const bucket = await worker.getR2Bucket('WARDROBE_BUCKET');
+  await bucket.put('wardrobe/catalog.json', '{"version":1,"items":[]}');
+  await bucket.put('archive/index.json', '[]');
+  await call('health', 200);
+  await call('import/today.json', 401, 'PUT');
+  await call('api/items', 401, 'POST', publisher);
+  await call('api/items', 401, 'POST', 'bad');
+  const photo = (i) =>
+    new Blob(
+      [
+        process.argv[2]
+          ? readFileSync(process.argv[2] + '/' + i + '.jpg')
+          : Buffer.from('/9j/4AAQSkZJRgABAQAAAQABAAD/2Q==', 'base64'),
+      ],
+      { type: 'image/jpeg' },
+    );
+  const form = new FormData();
+  form.set('category', 'shirts');
+  form.set('image', photo(1), 'test.jpg');
+  const item = await call('api/items', 201, 'POST', owner, form);
+  const path = 'api/items/' + item.id;
+  await call(item.catalog.items[0].image, 200);
+  await call(path, 401, 'DELETE', publisher);
+  await call(path, 400, 'PATCH', owner, '{"id":"oops"}');
+  assert.equal(
+    (await call(path, 200, 'PATCH', owner, '{"available":false}')).available,
+    false,
+  );
+  await call(path, 200, 'DELETE', owner);
+  await call(item.catalog.items[0].image, 404);
+  const date = new Intl.DateTimeFormat('sv-SE', {
+    timeZone: 'Asia/Jerusalem',
+  }).format(new Date());
+  const batch = date + '-01',
+    look = new FormData();
+  look.set('batch', batch);
+  for (let i = 1; i <= (process.argv[2] ? 3 : 1); i++) {
+    look.append('label', 'מכנסיים ' + i);
+    look.append('image', photo(i), i + '.jpg');
+  }
+  await call('api/looks', 401, 'POST', null);
+  await call('api/looks', 401, 'POST', publisher);
+  const { token } = await call(
+    'api/grants',
+    201,
+    'POST',
+    publisher,
+    JSON.stringify({ batch }),
+  );
+  await call(
+    'api/grants',
+    403,
+    'POST',
+    publisher,
+    JSON.stringify({ batch: '2000-01-01-01' }),
+  );
+  await call('api/looks', 401, 'POST', token + 'x');
+  look.set('batch', date + '-02');
+  await call('api/looks', 403, 'POST', token, look);
+  look.set('batch', batch);
+  await call('api/looks', 201, 'POST', token, look);
+  await call('api/looks', 200, 'POST', token, look);
+  assert.equal((await call('today.json', 200)).batch, batch);
+  await call('archive/' + batch + '/outfit-1.jpg', 200);
+  await call('internal/' + batch + '.json', 404);
+  await call('api/looks/' + batch, 401, 'DELETE', publisher);
+  await call('api/looks/' + batch, 200, 'DELETE', owner);
+  await call('api/looks', 409, 'POST', token, look);
+  assert.deepEqual(await call('archive/index.json', 200), []);
+  console.log('Passed');
+} finally {
+  await worker.dispose();
+}

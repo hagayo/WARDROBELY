@@ -69,7 +69,11 @@
         bitmap.close();
         return;
       }
-      const ratio = Math.min(1, 1280 / Math.max(bitmap.width, bitmap.height));
+      if (bitmap.width * bitmap.height > 32000000) {
+        bitmap.close();
+        throw Error('resolution');
+      }
+      const ratio = 1;
       source = document.createElement('canvas');
       source.width = canvas.width = Math.max(
         1,
@@ -110,66 +114,13 @@
     } catch (e) {
       if (id === revision)
         notice.textContent =
-          e.message === 'size'
-            ? 'יש לבחור תמונה עד 30MB'
-            : 'ניקוי הרקע נכשל. נסה שוב עם תמונת JPG או PNG ברורה.';
+          e.message === 'resolution'
+            ? 'התמונה גדולה מ־32 מגה פיקסל'
+            : e.message === 'size'
+              ? 'יש לבחור תמונה עד 30MB'
+              : 'ניקוי הרקע נכשל. נסה שוב עם תמונת JPG או PNG ברורה.';
     }
   };
-  async function publish(key, kind, content) {
-    async function api(path, body, method = 'POST') {
-      const response = await fetch(
-        'https://api.github.com/repos/hagayo/WARDROBELY/' + path,
-        {
-          method: body ? method : 'GET',
-          cache: 'no-store',
-          redirect: 'error',
-          headers: {
-            Authorization: 'Bearer ' + key,
-            'Content-Type': 'application/json',
-          },
-          body: body ? JSON.stringify(body) : undefined,
-        },
-      );
-      if (!response.ok) throw Error(String(response.status));
-      return response.json();
-    }
-    const head = await api('commits/main');
-    const raw = await api('contents/wardrobe/catalog.json?ref=' + head.sha);
-    const catalog = JSON.parse(
-      new TextDecoder().decode(
-        Uint8Array.from(atob(raw.content), (c) => c.charCodeAt(0)),
-      ),
-    );
-    const folder = kind === 'shorts' ? 'pants' : kind;
-    if (!Array.isArray(catalog[folder])) throw Error('catalog');
-    const name = Date.now() + '-' + kind + '-' + crypto.randomUUID() + '.webp';
-    const path = 'wardrobe/' + folder + '/' + name;
-    catalog[folder].push(name);
-    const blob = await api('git/blobs', { content, encoding: 'base64' });
-    const tree = await api('git/trees', {
-      base_tree: head.commit.tree.sha,
-      tree: [
-        { path, mode: '100644', type: 'blob', sha: blob.sha },
-        {
-          path: 'wardrobe/catalog.json',
-          mode: '100644',
-          type: 'blob',
-          content: JSON.stringify(catalog, null, 2) + '\n',
-        },
-      ],
-    });
-    const commit = await api('git/commits', {
-      message: 'Add wardrobe item: ' + kind,
-      tree: tree.sha,
-      parents: [head.sha],
-    });
-    await api(
-      'git/refs/heads/main',
-      { sha: commit.sha, force: false },
-      'PATCH',
-    );
-    return { catalog, path };
-  }
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (busy || !mask) return;
@@ -179,25 +130,36 @@
     for (const el of form.elements) el.disabled = true;
     notice.textContent = 'שומר בארון…';
     try {
-      let url = canvas.toDataURL('image/webp', 0.86);
-      if (!url.startsWith('data:image/webp;')) throw Error('webp');
-      if (url.length > 700000) url = canvas.toDataURL('image/webp', 0.72);
-      const { catalog, path } = await publish(
-        key,
-        category.value,
-        url.split(',')[1],
+      const image = await new Promise((resolve) =>
+        canvas.toBlob(resolve, 'image/jpeg', 0.9),
       );
-      registerItem(catalog, path, url);
+      if (image?.type !== 'image/jpeg') throw Error('jpeg');
+      if (image.size > 12 * 1024 * 1024) throw Error('413');
+      const data = new FormData();
+      data.set('category', category.value);
+      data.set('image', image, 'item.jpg');
+      const response = await fetch(mediaRoot + 'api/items', {
+        method: 'POST',
+        redirect: 'error',
+        credentials: 'omit',
+        headers: { Authorization: 'Bearer ' + key },
+        body: data,
+      });
+      if (!response.ok) throw Error(String(response.status));
+      const { catalog, id: path } = await response.json();
+      registerItem(catalog);
       dialog.close();
       document
         .querySelector('#items a[data-item="' + path + '"]')
         ?.scrollIntoView({ block: 'center' });
     } catch (err) {
       notice.textContent = ['401', '403', '404'].includes(err.message)
-        ? 'בדוק את האסימון והרשאת הכתיבה למאגר.'
-        : err.message === 'webp'
-          ? 'הדפדפן אינו תומך בשמירת WebP.'
-          : 'השמירה לא אומתה. רענן ובדוק את הארון לפני ניסיון נוסף.';
+        ? 'בדוק את מפתח ניהול הארון.'
+        : err.message === '413'
+          ? 'התמונה לאחר הניקוי גדולה מ־12MB'
+          : err.message === 'jpeg'
+            ? 'הדפדפן אינו תומך בשמירת JPG.'
+            : 'השמירה לא אומתה. רענן ובדוק את הארון לפני ניסיון נוסף.';
     } finally {
       busy = false;
       for (const el of form.elements) el.disabled = false;

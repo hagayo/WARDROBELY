@@ -5,7 +5,8 @@
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>WARDROBELY</title>
     <link rel="stylesheet" href="css/style.css?v=20261218-1" />
-    <script defer src="js/app.js?v=r2-preview"></script>
+    <script defer src="js/app.js?v=r2-2"></script>
+    <script defer src="js/upload.js?v=r2-2"></script>
   </head>
   <body>
     <header>
@@ -74,18 +75,15 @@
         <div role="status" id="notice"></div>
         <div id="auth" hidden>
           <label
-            >לשמירה במאגר הציבורי<input
+            >מפתח ניהול הארון<input
               type="password"
               dir="ltr"
               id="access"
-              placeholder="GitHub fine-grained token"
+              placeholder="Wardrobely"
               autocomplete="off"
               disabled
-              required /></label
-          ><small
-            >הרשאת כתיבה ל־Contents במאגר WARDROBELY בלבד. האסימון לא
-            יישמר.</small
-          >
+              required
+          /></label>
         </div>
         <footer>
           <button type="button" id="cancel">ביטול</button
