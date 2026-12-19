@@ -1,4 +1,13 @@
-// Wardrobely: read API and content-pinned, create-only migration.
+/**
+ * Wardrobely: read API and content-pinned, create-only migration.
+ *
+ * Cloudflare Workers:
+ * - Run "npm run dev" in your terminal to start a development server
+ * - Open a browser tab at http://localhost:8787/ to see your worker in action
+ * - Run "npm run deploy" to publish your worker
+ *
+ */
+
 const siteOrigin = 'https://hagayo.github.io';
 const responseHeaders = {
   'Access-Control-Allow-Origin': siteOrigin,
