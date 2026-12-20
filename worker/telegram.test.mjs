@@ -25,7 +25,8 @@ const callbacks = [],
   sent = [],
   edits = [],
   plans = [];
-let broken = false,
+let messageId = 1000,
+  broken = false,
   invalid = false,
   serial = 100;
 const worker = new Miniflare({
@@ -69,12 +70,14 @@ const worker = new Miniflare({
         const form = await request.formData();
         const photo = form.get('photo');
         sent.push({
+          message_id: ++messageId,
           method,
           markup: JSON.parse(form.get('reply_markup')),
           bytes: Buffer.from(await photo.arrayBuffer()),
           chat: form.get('chat_id'),
           archive: await read('archive/index.json'),
         });
+        return Response.json({ ok: true, result: { message_id: messageId } });
       } else {
         const data = await request.json();
         if (method === 'answerCallbackQuery') callbacks.push(data);
@@ -244,10 +247,50 @@ try {
     );
   });
   await test('rating upsert, choice changes across batches, forged ID rejected', async () => {
-    const keys = photos()[0].markup.inline_keyboard[0];
-    for (const i of [0, 4, 5]) await cb(keys[i].callback_data);
-    await cb('s:' + b.batch + ':2');
+    const photo = photos()[0],
+      other = photos()[4];
+    const keys = photo.markup.inline_keyboard[0];
+    assert.deepEqual(
+      keys.map((k) => k.text),
+      ['1', '2', '3', '4', '5', '♡'],
+    );
+    const buttons = (message_id) =>
+      sent.findLast(
+        (x) =>
+          x.method === 'editMessageReplyMarkup' && x.message_id === message_id,
+      ).reply_markup.inline_keyboard[0];
+    const tap = (photo, i) =>
+      cb(photo.markup.inline_keyboard[0][i].callback_data, {
+        messageId: String(photo.message_id),
+      });
+    for (const i of [0, 4, 5]) await tap(photo, i);
+    assert.deepEqual(
+      buttons(photo.message_id).map((k) => k.text),
+      ['1', '2', '3', '4', '✓5', '♥'],
+    );
+    assert.equal(buttons(photo.message_id)[4].style, 'success');
+    await tap(other, 5);
+    assert.deepEqual(
+      buttons(photo.message_id).map((k) => k.text),
+      ['1', '2', '3', '4', '✓5', '♡'],
+    );
+    assert.equal(buttons(other.message_id)[5].text, '♥');
     await cb('s:2000-01-01-01:2');
+    assert.match(callbacks.at(-1).text, /כבר לא/);
+    const count = photos().length;
+    await update('היום');
+    const repeat = photos().slice(count);
+    assert.equal(repeat[1].markup.inline_keyboard[0][5].text, '♥');
+    assert.equal(repeat[3].markup.inline_keyboard[0][4].text, '✓5');
+    await tap(repeat[3], 2);
+    assert.equal(buttons(photo.message_id)[2].text, '✓3');
+    await tap(photo, 4);
+    assert.equal(buttons(repeat[3].message_id)[4].text, '✓5');
+    assert.equal(
+      (await fetch(new URL('internal/telegram-look-messages.json', base)))
+        .status,
+      404,
+    );
     assert.equal((await read('ratings.json')).length, 1);
     assert.equal((await read('ratings.json'))[0].rating, 5);
     const choices = await read('selections.json');
@@ -341,7 +384,7 @@ try {
     const prompt = sent.at(-1);
     assert.equal(prompt.reply_parameters.message_id, 51);
     const choices = prompt.reply_markup.inline_keyboard.flat();
-    assert.equal(choices.length, 7);
+    assert.equal(choices.length, 8);
     assert.ok(choices.every((x) => Buffer.byteLength(x.callback_data) <= 64));
     assert.equal(downloads.length, 0);
     await update('', photo);
@@ -465,6 +508,83 @@ try {
     }
     assert.equal(downloads.length, count + 1);
     assert.deepEqual(await read('wardrobe/catalog.json'), before);
+  });
+  await test('upload a single complete look with no AI call, duplicate, item or private caption', async () => {
+    const count = plans.length,
+      generated = edits.length,
+      delivered = photos().length;
+    const initial = await read('archive/index.json'),
+      wardrobe = await read('wardrobe/catalog.json');
+    await update('פרטי', {
+      documentId: 'document',
+      documentMime: 'image/jpeg',
+      sourceMessage: '71',
+    });
+    const prompt = sent.at(-1);
+    const add = prompt.reply_markup.inline_keyboard
+      .flat()
+      .find((x) => x.text === 'הוספת לוק').callback_data;
+    const pending = await read('internal/telegram-uploads.json');
+    await cb(add, { actor: '123' });
+    assert.deepEqual(await read('archive/index.json'), initial);
+    await Promise.all([cb(add), cb(add)]);
+    const archive = await read('archive/index.json'),
+      look = archive[0];
+    assert.equal(archive.length, initial.length + 1);
+    assert.deepEqual(archive.slice(1), initial);
+    assert.deepEqual(look.outfits, [1]);
+    assert.equal(look.date, iso);
+    assert.deepEqual(look.labels, ['הלוק שלי']);
+    assert.deepEqual(
+      await (await fetch(new URL('today.json', base))).json(),
+      look,
+    );
+    const image = await fetch(
+      new URL('archive/' + look.batch + '/outfit-1.jpg', base),
+    );
+    assert.equal(image.status, 200);
+    const bytes = Buffer.from(await image.arrayBuffer());
+    assert.deepEqual(
+      await sharp(bytes).raw().toBuffer(),
+      await sharp(garmentBytes).raw().toBuffer(),
+    );
+    assert.ok(!bytes.includes(Buffer.from('private camera')));
+    assert.equal((await sharp(bytes).metadata()).orientation, 6);
+    assert.deepEqual(await read('wardrobe/catalog.json'), wardrobe);
+    assert.equal(photos().length, delivered + 1);
+    assert.equal(
+      photos().at(-1).markup.inline_keyboard[0][5].callback_data,
+      's:' + look.batch + ':1',
+    );
+    await put('internal/telegram-uploads.json', pending);
+    await cb(add);
+    assert.deepEqual(await read('archive/index.json'), archive);
+    assert.equal(photos().length, delivered + 1);
+    assert.equal(plans.length, count);
+    assert.equal(edits.length, generated);
+  });
+  await test('an upload confirmed after midnight keeps its original Israel date', async () => {
+    const date = new Date(Date.parse(iso + 'T12:00:00Z') - 86400000)
+      .toISOString()
+      .slice(0, 10);
+    await update('', { photoId: 'late', sourceMessage: '72' });
+    const add = sent
+      .at(-1)
+      .reply_markup.inline_keyboard.flat()
+      .find((x) => x.text === 'הוספת לוק').callback_data;
+    const ledger = 'internal/telegram-uploads.json';
+    const pending = await read(ledger);
+    pending[add.split(':')[1]].date = date;
+    await put(ledger, pending);
+    await cb(add);
+    assert.equal(
+      (await read('archive/index.json')).filter((x) => x.date === date).length,
+      1,
+    );
+    assert.equal(
+      (await (await fetch(new URL('today.json', base))).json()).date,
+      iso,
+    );
   });
   await test('old alternatives removed, chosen kept 18 months, ratings and preferences intact', async () => {
     const oldDate = (months) => {

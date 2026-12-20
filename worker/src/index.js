@@ -449,7 +449,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-5.3',
+        version: 'wardrobely-5.4',
         monthlyRequestLimit,
         telegramConfigured: botReady(env),
         makeConfigured: bridgeReady(env),
@@ -629,18 +629,56 @@ const say = (env, text, reply_markup = menu) =>
     reply_markup,
   });
 const button = (text, callback_data) => ({ text, callback_data });
-function lookButtons(batch, n) {
+async function lookState(bucket) {
+  const [ratings, selections] = await Promise.all(
+    ['ratings.json', 'selections.json'].map(async (key) => {
+      const file = await bucket.get(key);
+      const rows = file ? await file.json() : [];
+      return Array.isArray(rows) ? rows : [];
+    }),
+  );
+  return { ratings, selections };
+}
+function lookButtons(batch, n, { ratings, selections }) {
   const id = batch + ':' + n;
-  return {
-    inline_keyboard: [
-      [
-        ...[1, 2, 3, 4, 5].map((score) =>
-          button('⭐' + score, 'r:' + id + ':' + score),
-        ),
-        button('✅ בחרתי', 's:' + id),
-      ],
-    ],
-  };
+  const matches = (row) => row?.batch === batch && row.outfit === n;
+  const rating = ratings.find(matches)?.rating;
+  const selected = selections.some(matches);
+  const scores = [1, 2, 3, 4, 5].map((score) => {
+    const data = 'r:' + id + ':' + score;
+    return score === rating
+      ? { ...button('✓' + score, data), style: 'success' }
+      : button(String(score), data);
+  });
+  const heart = selected
+    ? { ...button('♥', 's:' + id), style: 'danger' }
+    : button('♡', 's:' + id);
+  return { inline_keyboard: [[...scores, heart]] };
+}
+
+// Only private Telegram message IDs can be used to clear an old heart.
+// Remember recent copies, including those resent by the Today command.
+// These references never go into public ratings, selections or the archive.
+const feedbackLedger = 'internal/telegram-look-messages.json';
+async function rememberMessages(bucket, copies) {
+  if (!copies.length) return {};
+  let current;
+  await changeRecords(bucket, feedbackLedger, (records, now) => {
+    current = records;
+    let changed = false;
+    for (const [key, message] of copies) {
+      if (!Number.isSafeInteger(message) || message <= 0) continue;
+      const ids = records[key]?.ids || [];
+      if (ids.includes(message)) continue;
+      records[key] = {
+        ids: [message, ...ids].slice(0, 4),
+        expires: now + 90 * 24 * 60 * 60 * 1000,
+      };
+      changed = true;
+    }
+    return changed;
+  });
+  return current;
 }
 async function sendImage(env, key, caption, markup) {
   const file = await env.WARDROBE_BUCKET.get(key);
@@ -655,25 +693,35 @@ async function sendImage(env, key, caption, markup) {
   );
   data.set('caption', caption);
   data.set('reply_markup', JSON.stringify(markup));
-  await telegram(env, document ? 'sendDocument' : 'sendPhoto', data);
+  return telegram(env, document ? 'sendDocument' : 'sendPhoto', data);
 }
 async function deliver(env, entries) {
   let sent = 0;
+  const copies = [];
+  const state = await lookState(env.WARDROBE_BUCKET).catch(() => ({
+    ratings: [],
+    selections: [],
+  }));
   for (const entry of entries) {
     for (const [i, n] of entry.outfits.entries()) {
       try {
-        await sendImage(
+        const message = await sendImage(
           env,
           imageKey(entry.batch, n),
           entry.labels[i],
-          lookButtons(entry.batch, n),
+          lookButtons(entry.batch, n, state),
         );
+        if (message?.message_id)
+          copies.push([entry.batch + ':' + n, message.message_id]);
         sent++;
       } catch {
         console.warn('Unsent look', entry.batch, n);
       }
     }
   }
+  await rememberMessages(env.WARDROBE_BUCKET, copies).catch(() =>
+    console.warn('Telegram message references unavailable'),
+  );
   return sent;
 }
 async function updateList(bucket, key, apply) {
@@ -689,12 +737,13 @@ async function updateList(bucket, key, apply) {
     }
   }
 }
-async function feedback(bucket, batch, n, score) {
+async function feedback(env, message, batch, n, score, ack) {
+  const bucket = env.WARDROBE_BUCKET;
   const date = validateBatch(batch);
   const entry = (await readState(bucket, archiveKey)).value.find(
     (x) => x.batch === batch,
   );
-  if (!entry?.outfits.includes(n)) return 'הלוק כבר לא בארכיון';
+  if (!entry?.outfits.includes(n)) return ack('הלוק כבר לא בארכיון');
   const row = {
     date,
     batch,
@@ -702,17 +751,47 @@ async function feedback(bucket, batch, n, score) {
     label: entry.labels[entry.outfits.indexOf(n)],
   };
   if (score) row.rating = score;
+  let previous;
   await updateList(
     bucket,
     score ? 'ratings.json' : 'selections.json',
-    (rows) => [
-      ...rows.filter((x) =>
-        score ? x?.batch !== batch || x.outfit !== n : x?.date !== date,
-      ),
-      row,
-    ],
+    (rows) => {
+      if (!score) previous = rows.find((x) => x.date === date);
+      return [
+        ...rows.filter((x) =>
+          score ? x?.batch !== batch || x.outfit !== n : x?.date !== date,
+        ),
+        row,
+      ];
+    },
   );
-  return score ? 'הדירוג נשמר ⭐' + score : 'הבחירה נשמרה ליום ' + date;
+  await ack(score ? 'הדירוג נשמר ' + score + '/5' : 'נבחר ללבישה');
+  const current = batch + ':' + n;
+  const changed = [row];
+  if (previous && (previous.batch !== batch || previous.outfit !== n))
+    changed.push(previous);
+  // A failure to refresh an old or deleted message must not undo the save.
+  const records = await rememberMessages(bucket, [[current, message]]).catch(
+    () => ({}),
+  );
+  const state = await lookState(bucket).catch(() => null);
+  if (!state) return;
+  const edits = new Map();
+  for (const item of changed) {
+    const key = item.batch + ':' + item.outfit;
+    const buttons = lookButtons(item.batch, item.outfit, state);
+    for (const id of records[key]?.ids || []) edits.set(id, buttons);
+  }
+  edits.set(message, lookButtons(batch, n, state));
+  await Promise.all(
+    [...edits].map(([message_id, reply_markup]) =>
+      telegram(env, 'editMessageReplyMarkup', {
+        chat_id: env.TELEGRAM_CHAT_ID,
+        message_id,
+        reply_markup,
+      }).catch(() => {}),
+    ),
+  );
 }
 async function closet(env, page = 0, edit) {
   const { items } = (await readState(env.WARDROBE_BUCKET, catalogKey)).value;
@@ -747,17 +826,18 @@ const garmentNames = {
   shoes: 'נעליים',
 };
 const uploadHint =
-  'שלח כאן תמונה של פריט אחד. לשמירת הרזולוציה המקורית שלח קובץ JPG עד 12MB.';
+  'שלח תמונה של פריט אחד או לוק שלם. לשמירת הרזולוציה המקורית שלח קובץ JPG עד 12MB.';
 const uploadLedger = 'internal/telegram-uploads.json';
 const itemBytes = 12 * 1024 * 1024;
 const uploadChoiceMs = 24 * 60 * 60 * 1000;
 const uploadLeaseMs = 2 * 60 * 1000;
 
-// One small private R2 record for open choices. Conditional updates keep
-// simultaneous taps and independently arriving photos from overwriting one another.
-async function changeUploads(bucket, apply) {
+// Use the same conditional writes for the two private Telegram records.
+const changeUploads = (bucket, apply) =>
+  changeRecords(bucket, uploadLedger, apply);
+async function changeRecords(bucket, key, apply) {
   for (let attempt = 0; attempt < 6; attempt++) {
-    const old = await bucket.get(uploadLedger);
+    const old = await bucket.get(key);
     const records = old ? await old.json() : {};
     const now = Date.now();
     for (const id of Object.keys(records))
@@ -765,13 +845,13 @@ async function changeUploads(bucket, apply) {
     const result = apply(records, now);
     if (!result) return null;
     if (
-      await bucket.put(uploadLedger, JSON.stringify(records), {
+      await bucket.put(key, JSON.stringify(records), {
         onlyIf: old ? { etagMatches: old.etag } : { etagDoesNotMatch: '*' },
       })
     )
       return result;
   }
-  throw Error('Wardrobe upload busy');
+  throw Error('Telegram state busy');
 }
 async function offerUpload(env, u) {
   const file = u.documentId || u.photoId;
@@ -798,7 +878,7 @@ async function offerUpload(env, u) {
   ).slice(0, 24);
   const fresh = await changeUploads(env.WARDROBE_BUCKET, (records, now) => {
     if (records[id]) return null;
-    records[id] = { file, expires: now + uploadChoiceMs };
+    records[id] = { file, date: localDate(), expires: now + uploadChoiceMs };
     return true;
   });
   if (!fresh) return;
@@ -807,12 +887,13 @@ async function offerUpload(env, u) {
     await telegram(env, 'sendMessage', {
       chat_id: env.TELEGRAM_CHAT_ID,
       reply_parameters: { message_id: Number(u.sourceMessage) },
-      text: 'בחר קטגוריה לפרסום התמונה באתר הציבורי',
+      text: 'איך לפרסם את התמונה באתר הציבורי?',
       reply_markup: {
         inline_keyboard: [
           [choice('shirts'), choice('sweaters')],
           [choice('pants'), choice('shorts')],
           [choice('coats'), choice('shoes')],
+          [button('הוספת לוק', 'add:' + id + ':look')],
           [button('ביטול', 'add:' + id + ':cancel')],
         ],
       },
@@ -965,7 +1046,11 @@ async function downloadGarment(env, file) {
   return garmentFile(data);
 }
 async function acceptUpload(env, u, id, kind, ack) {
-  if (kind !== 'cancel' && !Object.hasOwn(garmentNames, kind))
+  if (
+    kind !== 'cancel' &&
+    kind !== 'look' &&
+    !Object.hasOwn(garmentNames, kind)
+  )
     return ack('קטגוריה לא מוכרת');
   const bucket = env.WARDROBE_BUCKET;
   const claim = await changeUploads(bucket, (records, now) => {
@@ -976,7 +1061,7 @@ async function acceptUpload(env, u, id, kind, ack) {
       return { cancelled: true };
     }
     row.busy = now + uploadLeaseMs;
-    return { file: row.file, busy: row.busy };
+    return { file: row.file, date: row.date || localDate(), busy: row.busy };
   });
   if (!claim) return ack('הבקשה כבר טופלה, בטיפול או פגה');
   await ack();
@@ -990,7 +1075,28 @@ async function acceptUpload(env, u, id, kind, ack) {
   if (claim.cancelled) return finish('ההוספה בוטלה');
   try {
     const file = await downloadGarment(env, claim.file);
-    await addItem(bucket, kind, garmentNames[kind], file, id);
+    if (kind === 'look') {
+      // Use the upload date even if the owner taps after midnight in Israel.
+      const batch = await allocateBatch(
+        bucket,
+        claim.date,
+        'uploaded-look-' + id,
+      );
+      const form = new FormData();
+      form.set('image', file);
+      form.set('label', 'הלוק שלי');
+      // Retry the same batch if another upload committed the archive first.
+      for (let attempt = 0; ; attempt++) {
+        try {
+          await publish(form, env, batch);
+          break;
+        } catch (e) {
+          if (e.status !== 409 || attempt >= 2) throw e;
+        }
+      }
+    } else {
+      await addItem(bucket, kind, garmentNames[kind], file, id);
+    }
   } catch (error) {
     const invalid = error.status === 413 || error.status === 415;
     await changeUploads(bucket, (records) => {
@@ -1006,14 +1112,21 @@ async function acceptUpload(env, u, id, kind, ack) {
           ? 'התמונה גדולה מדי. שלח JPG עד 12MB ועד 32 מגה פיקסל.'
           : 'הקובץ אינו JPG תקין. שלח תמונה רגילה או קובץ JPG.',
       );
-    return say(env, 'השמירה לא אומתה. בדוק את הארון לפני ניסיון חוזר.');
+    return say(
+      env,
+      kind === 'look'
+        ? 'השמירה לא אומתה. בדוק את הארכיון לפני ניסיון חוזר.'
+        : 'השמירה לא אומתה. בדוק את הארון לפני ניסיון חוזר.',
+    );
   }
   await changeUploads(bucket, (records) => {
     if (records[id]?.busy !== claim.busy) return null;
     records[id] = { expires: records[id].expires };
     return true;
   });
-  return finish('נשמר בארון ✓ ' + garmentNames[kind]);
+  return finish(
+    kind === 'look' ? 'הלוק נשמר ✓' : 'נשמר בארון ✓ ' + garmentNames[kind],
+  );
 }
 
 async function action(env, u) {
@@ -1030,13 +1143,13 @@ async function action(env, u) {
       u.data,
     );
   if (m)
-    return ack(
-      await feedback(
-        bucket,
-        m[1] || m[4],
-        Number(m[2] || m[5]),
-        Number(m[3] || 0),
-      ),
+    return feedback(
+      env,
+      Number(u.messageId),
+      m[1] || m[4],
+      Number(m[2] || m[5]),
+      Number(m[3] || 0),
+      ack,
     );
   await ack();
   if (/^p:\d{1,4}$/.test(u.data))

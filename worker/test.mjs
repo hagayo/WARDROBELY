@@ -33,7 +33,7 @@ try {
   const bucket = await worker.getR2Bucket('WARDROBE_BUCKET');
   await bucket.put('wardrobe/catalog.json', '{"version":1,"items":[]}');
   await bucket.put('archive/index.json', '[]');
-  assert.equal((await call('health', 200)).version, 'wardrobely-5.3');
+  assert.equal((await call('health', 200)).version, 'wardrobely-5.4');
   await call('import/today.json', 401, 'PUT');
   await call('api/items', 401, 'POST', publisher);
   await call('api/items', 401, 'POST', 'bad');
