@@ -80,43 +80,56 @@ async function createImage(bucket, key, image, allowReplay = true) {
       'Image conflict',
     );
 }
+async function addItem(bucket, kind, description, file, uploadId) {
+  const category = kind === 'shorts' ? 'pants' : kind;
+  requireValid(categories.has(category));
+  description = description || kind;
+  requireValid(shortText(description));
+  const image = await jpeg(file);
+  const prefix = categories.get(category);
+  const itemId = prefix + '-' + (uploadId || crypto.randomUUID());
+  const key = 'wardrobe/' + category + '/' + itemId + '.jpg';
+  const newItem = {
+    id: itemId,
+    category,
+    description,
+    available: true,
+    image: key,
+    shorts: kind === 'shorts',
+  };
+  // Telegram retries reuse their item ID. Retry only a rejected index write.
+  // A network error may indicate an already committed upload.
+  let state = await readState(bucket, catalogKey);
+  requireValid(Array.isArray(state.value.items), 503, 'Invalid catalog');
+  const saved = () => json({ id: itemId, catalog: state.value }, 201);
+  if (uploadId && state.value.items.some((x) => x.id === itemId))
+    return saved();
+  await createImage(bucket, key, image, Boolean(uploadId));
+  for (let attempt = 0; attempt < 5; attempt++) {
+    if (attempt) state = await readState(bucket, catalogKey);
+    if (attempt && uploadId && state.value.items.some((x) => x.id === itemId))
+      return saved();
+    state.value.items.push(newItem);
+    try {
+      await saveState(bucket, catalogKey, state);
+      return saved();
+    } catch (error) {
+      if (error.status !== 409) throw error;
+    }
+  }
+  await bucket.delete(key);
+  throw json({ error: 'Catalog busy. Retry upload.' }, 409);
+}
+
 async function itemAction(request, bucket, id) {
   if (!id) {
     const form = await request.formData();
-    const kind = form.get('category'),
-      category = kind === 'shorts' ? 'pants' : kind;
-    requireValid(categories.has(category));
-    const description = form.get('description') || kind;
-    requireValid(shortText(description));
-    const image = await jpeg(form.get('image'));
-    const prefix = categories.get(category);
-    const itemId = prefix + '-' + crypto.randomUUID();
-    const key = 'wardrobe/' + category + '/' + itemId + '.jpg';
-    const newItem = {
-      id: itemId,
-      category,
-      description,
-      available: true,
-      image: key,
-      shorts: kind === 'shorts',
-    };
-    // Each request owns a fresh object. Retry only a rejected catalog CAS,
-    // never delete on a network error where the write may have succeeded.
-    let state = await readState(bucket, catalogKey);
-    requireValid(Array.isArray(state.value.items), 503, 'Invalid catalog');
-    await createImage(bucket, key, image, false);
-    for (let attempt = 0; attempt < 5; attempt++) {
-      if (attempt) state = await readState(bucket, catalogKey);
-      state.value.items.push(newItem);
-      try {
-        await saveState(bucket, catalogKey, state);
-        return json({ id: itemId, catalog: state.value }, 201);
-      } catch (error) {
-        if (error.status !== 409) throw error;
-      }
-    }
-    await bucket.delete(key);
-    throw json({ error: 'Catalog busy. Retry upload.' }, 409);
+    return addItem(
+      bucket,
+      form.get('category'),
+      form.get('description'),
+      form.get('image'),
+    );
   }
   const state = await readState(bucket, catalogKey);
   const { items } = state.value;
@@ -386,7 +399,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-5.1',
+        version: 'wardrobely-5.2',
         monthlyRequestLimit,
         telegramConfigured: botReady(env),
         makeConfigured: bridgeReady(env),
@@ -673,6 +686,286 @@ async function closet(env, page = 0, edit) {
     });
   return say(env, text, reply_markup);
 }
+// Only the private owner can reach this flow. Keep references out of the public
+// catalog, and wait for an explicit category choice before downloading a file.
+const garmentNames = {
+  shirts: 'חולצה',
+  sweaters: 'סוודר',
+  pants: 'מכנסיים ארוכים',
+  shorts: 'מכנסיים קצרים',
+  coats: 'מעיל',
+  shoes: 'נעליים',
+};
+const uploadHint =
+  'שלח כאן תמונה של פריט אחד. לשמירת הרזולוציה המקורית שלח קובץ JPG עד 12MB.';
+const uploadLedger = 'internal/telegram-uploads.json';
+const itemBytes = 12 * 1024 * 1024;
+const uploadChoiceMs = 24 * 60 * 60 * 1000;
+const uploadLeaseMs = 2 * 60 * 1000;
+
+// One small private R2 record for open choices. Conditional updates keep
+// simultaneous taps and independently arriving photos from overwriting one another.
+async function changeUploads(bucket, apply) {
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const old = await bucket.get(uploadLedger);
+    const records = old ? await old.json() : {};
+    const now = Date.now();
+    for (const id of Object.keys(records))
+      if (records[id].expires <= now) delete records[id];
+    const result = apply(records, now);
+    if (!result) return null;
+    if (
+      await bucket.put(uploadLedger, JSON.stringify(records), {
+        onlyIf: old ? { etagMatches: old.etag } : { etagDoesNotMatch: '*' },
+      })
+    )
+      return result;
+  }
+  throw Error('Wardrobe upload busy');
+}
+async function offerUpload(env, u) {
+  const file = u.documentId || u.photoId;
+  if (
+    !/^[A-Za-z0-9_=-]{1,512}$/.test(file) ||
+    !/^\d{1,15}$/.test(u.sourceMessage)
+  )
+    return say(env, uploadHint);
+  if (u.documentId) {
+    if (
+      u.documentMime &&
+      !['image/jpeg', 'image/jpg', 'application/octet-stream'].includes(
+        u.documentMime.toLowerCase(),
+      )
+    )
+      return say(env, 'שלח תמונה רגילה או קובץ JPG.');
+    if (Number(u.documentSize) > itemBytes)
+      return say(env, 'הקובץ גדול מ־12MB.');
+  }
+  const id = (
+    await digest(
+      new TextEncoder().encode('garment:' + u.sourceMessage + ':' + u.update),
+    )
+  ).slice(0, 24);
+  const fresh = await changeUploads(env.WARDROBE_BUCKET, (records, now) => {
+    if (records[id]) return null;
+    records[id] = { file, expires: now + uploadChoiceMs };
+    return true;
+  });
+  if (!fresh) return;
+  const choice = (kind) => button(garmentNames[kind], 'add:' + id + ':' + kind);
+  try {
+    await telegram(env, 'sendMessage', {
+      chat_id: env.TELEGRAM_CHAT_ID,
+      reply_parameters: { message_id: Number(u.sourceMessage) },
+      text: 'בחר קטגוריה לפרסום התמונה באתר הציבורי',
+      reply_markup: {
+        inline_keyboard: [
+          [choice('shirts'), choice('sweaters')],
+          [choice('pants'), choice('shorts')],
+          [choice('coats'), choice('shoes')],
+          [button('ביטול', 'add:' + id + ':cancel')],
+        ],
+      },
+    });
+  } catch (e) {
+    await changeUploads(env.WARDROBE_BUCKET, (records) => {
+      if (records[id]?.file && !records[id].busy) {
+        delete records[id];
+        return true;
+      }
+    });
+    throw e;
+  }
+}
+
+// Strip camera metadata (including location) from original JPEG documents.
+// Preserve only the EXIF orientation field so upright phone images stay upright.
+function orientation(segment) {
+  if (
+    segment.length < 14 ||
+    segment[0] !== 69 ||
+    segment[1] !== 120 ||
+    segment[2] !== 105 ||
+    segment[3] !== 102 ||
+    segment[4] ||
+    segment[5]
+  )
+    return 1;
+  const view = new DataView(
+    segment.buffer,
+    segment.byteOffset + 6,
+    segment.byteLength - 6,
+  );
+  const little = view.getUint16(0) === 0x4949;
+  if (
+    (!little && view.getUint16(0) !== 0x4d4d) ||
+    view.getUint16(2, little) !== 42
+  )
+    return 1;
+  const dir = view.getUint32(4, little);
+  if (dir + 2 > view.byteLength) return 1;
+  const fields = view.getUint16(dir, little);
+  for (let i = 0; i < fields; i++) {
+    const pos = dir + 2 + 12 * i;
+    if (pos + 12 > view.byteLength) break;
+    if (
+      view.getUint16(pos, little) === 274 &&
+      view.getUint16(pos + 2, little) === 3 &&
+      view.getUint32(pos + 4, little) === 1
+    ) {
+      const value = view.getUint16(pos + 8, little);
+      return value >= 1 && value <= 8 ? value : 1;
+    }
+  }
+  return 1;
+}
+function orientationHeader(rotation) {
+  // APP1 Exif, big-endian TIFF header, one SHORT field (orientation), no thumbnail.
+  const header = new Uint8Array(36);
+  header.set([0xff, 0xe1, 0, 34, 69, 120, 105, 102, 0, 0]);
+  header.set([77, 77, 0, 42, 0, 0, 0, 8], 10);
+  header.set([0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, rotation], 18);
+  return header;
+}
+function garmentFile(bytes) {
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  requireValid(
+    bytes.length > 10 &&
+      view.getUint16(0) === 0xffd8 &&
+      view.getUint16(bytes.length - 2) === 0xffd9,
+    415,
+  );
+  let offset = 2,
+    frame = false,
+    rotation = 1;
+  const parts = [bytes.subarray(0, 2)];
+  let segments = 0;
+  while (offset + 4 <= bytes.length) {
+    requireValid(++segments <= 1024, 415);
+    const start = offset;
+    requireValid(bytes[offset++] === 255, 415);
+    while (bytes[offset] === 255) offset++;
+    requireValid(offset + 3 <= bytes.length, 415);
+    const tag = bytes[offset++],
+      len = view.getUint16(offset),
+      end = offset + len;
+    requireValid(len >= 2 && end <= bytes.length - 2, 415);
+    if (tag === 0xda) {
+      requireValid(frame && len >= 6 && end < bytes.length - 2, 415);
+      if (rotation > 1) parts.splice(1, 0, orientationHeader(rotation));
+      parts.push(bytes.subarray(start));
+      return new File(parts, 'item.jpg', { type: 'image/jpeg' });
+    }
+    if ([0xc0, 0xc1, 0xc2].includes(tag)) {
+      requireValid(len >= 11, 415);
+      const pixels = view.getUint16(offset + 3) * view.getUint16(offset + 5);
+      requireValid(pixels > 0 && pixels <= 32000000, 413);
+      frame = true;
+    }
+    if (tag === 0xe1 && rotation === 1)
+      rotation = orientation(bytes.subarray(offset + 2, end));
+    // Keep JFIF, ICC and Adobe color information. Discard other APP and comment segments.
+    if (
+      tag !== 0xfe &&
+      (tag < 0xe0 || tag > 0xef || [0xe0, 0xe2, 0xee].includes(tag))
+    )
+      parts.push(bytes.subarray(start, end));
+    offset = end;
+  }
+  throw json({ error: 'Invalid JPEG' }, 415);
+}
+async function downloadGarment(env, file) {
+  const info = await telegram(env, 'getFile', { file_id: file });
+  requireValid(
+    info.file_size === undefined || info.file_size <= itemBytes,
+    413,
+  );
+  requireValid(
+    typeof info.file_path === 'string' &&
+      /^(?:[A-Za-z0-9_-]+\/)*[A-Za-z0-9_-]+(?:\.[A-Za-z0-9]+)?$/.test(
+        info.file_path,
+      ),
+    415,
+  );
+  const response = await fetch(
+    'https://api.telegram.org/file/bot' +
+      env.TELEGRAM_BOT_TOKEN +
+      '/' +
+      info.file_path,
+    { redirect: 'manual', signal: AbortSignal.timeout(25000) },
+  );
+  if (!response.ok || !response.body) throw Error('Telegram download failed');
+  requireValid(
+    Number(response.headers.get('content-length')) <= itemBytes,
+    413,
+  );
+  const chunks = [];
+  let size = 0;
+  for await (const chunk of response.body) {
+    size += chunk.byteLength;
+    requireValid(size <= itemBytes, 413);
+    chunks.push(chunk);
+  }
+  const data = new Uint8Array(size);
+  let offset = 0;
+  for (const chunk of chunks) {
+    data.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return garmentFile(data);
+}
+async function acceptUpload(env, u, id, kind, ack) {
+  if (kind !== 'cancel' && !Object.hasOwn(garmentNames, kind))
+    return ack('קטגוריה לא מוכרת');
+  const bucket = env.WARDROBE_BUCKET;
+  const claim = await changeUploads(bucket, (records, now) => {
+    const row = records[id];
+    if (!row?.file || row.busy > now) return null;
+    if (kind === 'cancel') {
+      records[id] = { expires: row.expires };
+      return { cancelled: true };
+    }
+    row.busy = now + uploadLeaseMs;
+    return { file: row.file, busy: row.busy };
+  });
+  if (!claim) return ack('הבקשה כבר טופלה, בטיפול או פגה');
+  await ack();
+  const finish = (text) =>
+    telegram(env, 'editMessageText', {
+      chat_id: env.TELEGRAM_CHAT_ID,
+      message_id: Number(u.messageId),
+      text,
+      reply_markup: { inline_keyboard: [] },
+    }).catch(() => say(env, text));
+  if (claim.cancelled) return finish('ההוספה בוטלה');
+  try {
+    const file = await downloadGarment(env, claim.file);
+    await addItem(bucket, kind, garmentNames[kind], file, id);
+  } catch (error) {
+    const invalid = error.status === 413 || error.status === 415;
+    await changeUploads(bucket, (records) => {
+      const row = records[id];
+      if (row?.busy !== claim.busy) return null;
+      if (invalid) records[id] = { expires: row.expires };
+      else delete row.busy;
+      return true;
+    });
+    if (invalid)
+      return finish(
+        error.status === 413
+          ? 'התמונה גדולה מדי. שלח JPG עד 12MB ועד 32 מגה פיקסל.'
+          : 'הקובץ אינו JPG תקין. שלח תמונה רגילה או קובץ JPG.',
+      );
+    return say(env, 'השמירה לא אומתה. בדוק את הארון לפני ניסיון חוזר.');
+  }
+  await changeUploads(bucket, (records) => {
+    if (records[id]?.busy !== claim.busy) return null;
+    records[id] = { expires: records[id].expires };
+    return true;
+  });
+  return finish('נשמר בארון ✓ ' + garmentNames[kind]);
+}
+
 async function action(env, u) {
   const bucket = env.WARDROBE_BUCKET;
   const ack = (text) =>
@@ -680,6 +973,8 @@ async function action(env, u) {
       callback_query_id: u.callback,
       text,
     }).catch(() => {});
+  const add = /^add:([a-f0-9]{24}):([a-z]+)$/.exec(u.data);
+  if (add) return acceptUpload(env, u, add[1], add[2], ack);
   const m =
     /^(?:r:(\d{4}-\d{2}-\d{2}-\d{2}):([1-3]):([1-5])|s:(\d{4}-\d{2}-\d{2}-\d{2}):([1-3]))$/.exec(
       u.data,
@@ -743,6 +1038,7 @@ async function telegramUpdate(env, u) {
   const text = (u.text || '').trim();
   try {
     if (callback) await action(env, u);
+    else if (u.photoId || u.documentId) await offerUpload(env, u);
     else if (text === 'היום' || text === todayButton) {
       const date = localDate();
       const entries = (
@@ -755,12 +1051,7 @@ async function telegramUpdate(env, u) {
           await say(env, 'חלק מהתמונות לא נשלחו. אפשר לנסות שוב עם ״היום״');
       }
     } else if (text === closetButton) await closet(env);
-    else if (text === addButton)
-      await say(env, 'העלאת תמונה והסרת רקע', {
-        inline_keyboard: [
-          [{ text: addButton, url: site + '?view=items&add=1' }],
-        ],
-      });
+    else if (text === addButton) await say(env, uploadHint);
     else if (/^לוק\s*:\s*\S/u.test(text))
       await newLooks(env, u.update, text.replace(/^לוק\s*:\s*/u, ''));
     else if (text === newButton || /^לוק\s*:$/.test(text))

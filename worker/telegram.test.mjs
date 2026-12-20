@@ -1,3 +1,12 @@
+import sharp from 'sharp';
+const downloads = [];
+const garmentBytes = await sharp({
+  create: { width: 80, height: 120, channels: 3, background: '#246be1' },
+})
+  .withMetadata({ orientation: 6 })
+  .withExifMerge({ IFD0: { ImageDescription: 'private camera' } })
+  .jpeg({ quality: 90 })
+  .toBuffer();
 import { Miniflare, Response } from 'miniflare';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
@@ -36,6 +45,25 @@ const worker = new Miniflare({
     const { hostname, pathname } = new URL(request.url);
     if (hostname === 'api.telegram.org') {
       const method = pathname.split('/').at(-1);
+      if (method === 'getFile') {
+        const { file_id: id } = await request.json();
+        return Response.json({
+          ok: true,
+          result: {
+            file_path:
+              id === 'bad'
+                ? '../secret'
+                : (id === 'document' ? 'documents/' : 'photos/') + id + '.jpg',
+            file_size: id === 'big' ? 14000000 : garmentBytes.length,
+          },
+        });
+      }
+      if (pathname.startsWith('/file/')) {
+        downloads.push(pathname.split('/').slice(-2).join('/'));
+        return new Response(
+          pathname.endsWith('malformed.jpg') ? jpg(1) : garmentBytes,
+        );
+      }
       if (method === 'sendPhoto') {
         if (broken) return Response.json({ ok: false }, { status: 500 });
         const form = await request.formData();
@@ -279,13 +307,6 @@ try {
     assert.equal(plans.length, 31);
     assert.equal(edits.length, 90);
   });
-  await test('add item link opens existing Pages upload', async () => {
-    await update('📷 הוספת פריט');
-    assert.equal(
-      sent.at(-1).reply_markup.inline_keyboard[0][0].url,
-      'https://hagayo.github.io/WARDROBELY/?view=items&add=1',
-    );
-  });
   await test('closet deletion requires confirmation, cancel preserves image', async () => {
     await update('👕 הארון שלי');
     await cb(sent.at(-1).reply_markup.inline_keyboard[0][0].callback_data);
@@ -299,6 +320,114 @@ try {
       (await read('wardrobe/catalog.json')).items.length,
       items.length - 1,
     );
+  });
+  await test('private chat uploads only; no wardrobe token, external link or generation', async () => {
+    const operations = plans.length;
+    await update('📷 הוספת פריט');
+    assert.match(sent.at(-1).text, /JPG/);
+    assert.ok(!sent.at(-1).reply_markup.inline_keyboard);
+    const before = sent.length;
+    await update('', {
+      user: '123',
+      chat: '123',
+      sourceMessage: '49',
+      photoId: 'photo',
+    });
+    await update('', { type: 'group', sourceMessage: '50', photoId: 'photo' });
+    assert.equal(sent.length, before);
+    const photo = { sourceMessage: '51', photoId: 'photo', update: '44441' };
+    await update('לוק: טקסט פרטי', photo);
+    assert.equal(sent.length, before + 1);
+    const prompt = sent.at(-1);
+    assert.equal(prompt.reply_parameters.message_id, 51);
+    const choices = prompt.reply_markup.inline_keyboard.flat();
+    assert.equal(choices.length, 7);
+    assert.ok(choices.every((x) => Buffer.byteLength(x.callback_data) <= 64));
+    assert.equal(downloads.length, 0);
+    await update('', photo);
+    assert.equal(sent.length, before + 1);
+    await cb(choices[0].callback_data, { actor: '123' });
+    assert.equal(downloads.length, 0);
+    const count = (await read('wardrobe/catalog.json')).items.length;
+    await Promise.all([
+      cb(choices[0].callback_data),
+      cb(choices[0].callback_data),
+    ]);
+    await cb(choices[2].callback_data);
+    const list = (await read('wardrobe/catalog.json')).items;
+    assert.equal(list.length, count + 1);
+    assert.equal(downloads.length, 1);
+    assert.equal(plans.length, operations);
+    assert.equal(list.at(-1).category, 'shirts');
+    assert.equal(list.at(-1).available, true);
+    assert.ok(!JSON.stringify(list).includes('טקסט פרטי'));
+    const stored = await fetch(new URL(list.at(-1).image, base));
+    assert.equal(stored.status, 200);
+    const clean = Buffer.from(await stored.arrayBuffer());
+    const meta = await sharp(clean).metadata();
+    assert.equal(meta.width, 80);
+    assert.equal(meta.height, 120);
+    assert.equal(meta.orientation, 6);
+    assert.ok(!clean.includes(Buffer.from('private camera')));
+    assert.deepEqual(
+      await sharp(clean).raw().toBuffer(),
+      await sharp(garmentBytes).raw().toBuffer(),
+    );
+    assert.equal(
+      (await fetch(new URL('internal/telegram-uploads.json', base))).status,
+      404,
+    );
+    assert.ok(
+      !JSON.stringify(await read('internal/telegram-uploads.json')).includes(
+        'photo',
+      ),
+    );
+  });
+  await test('JPEG documents, multiple photos and cancellation remain independent', async () => {
+    const before = (await read('wardrobe/catalog.json')).items.length;
+    const count = downloads.length;
+    await update('', {
+      documentId: 'document',
+      documentMime: 'image/jpeg',
+      sourceMessage: '52',
+    });
+    const options = sent.at(-1).reply_markup.inline_keyboard.flat();
+    await update('', { photoId: 'second', sourceMessage: '53' });
+    const second = sent.at(-1).reply_markup.inline_keyboard.flat();
+    await cb(second.at(-1).callback_data);
+    await cb(second[2].callback_data);
+    assert.equal(downloads.length, count);
+    await cb(options.find((o) => o.text === 'מכנסיים קצרים').callback_data);
+    const list = (await read('wardrobe/catalog.json')).items;
+    assert.equal(list.length, before + 1);
+    assert.equal(list.at(-1).category, 'pants');
+    assert.equal(list.at(-1).shorts, true);
+    assert.equal(downloads.at(-1), 'documents/document.jpg');
+    assert.equal((await bucket.get(list.at(-1).image)).size > 100, true);
+  });
+  await test('invalid and oversized uploads cannot change the catalog', async () => {
+    const before = await read('wardrobe/catalog.json');
+    await update('', {
+      documentId: 'bad',
+      documentMime: 'image/png',
+      sourceMessage: '54',
+    });
+    assert.match(sent.at(-1).text, /JPG/);
+    await update('', {
+      documentId: 'big',
+      documentMime: 'image/jpeg',
+      documentSize: '14000000',
+      sourceMessage: '55',
+    });
+    assert.match(sent.at(-1).text, /12MB/);
+    const count = downloads.length;
+    for (const file of ['bad', 'big', 'malformed']) {
+      await update('', { photoId: file, sourceMessage: '56' });
+      await cb(sent.at(-1).reply_markup.inline_keyboard[0][0].callback_data);
+      assert.match(sent.at(-1).text, /JPG|12MB/);
+    }
+    assert.equal(downloads.length, count + 1);
+    assert.deepEqual(await read('wardrobe/catalog.json'), before);
   });
   await test('old alternatives removed, chosen kept 18 months, ratings and preferences intact', async () => {
     const oldDate = (months) => {
