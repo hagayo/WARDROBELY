@@ -15,7 +15,7 @@ Use Authorization Bearer with the admin key for management.
 
 Archive visibility changes with one conditional index write. A 409 requires a refresh. Retry identical batches safely. Interrupted writes can leave unreferenced objects. Deletion removes the reference first. Review orphan objects separately. Do not run historical import after intentional deletions.
 
-## Telegram deployment (wardrobely-5.2)
+## Telegram deployment (wardrobely-5.3)
 
 Start from the v3 protocol. No Cloudflare schedule or direct Worker webhook registration is required. GitHub Pages hosts only static application code. Do not run the historical importer to populate the live archive.
 
@@ -30,6 +30,12 @@ node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('h
 4. Replace the Worker module with src/index.js, deploy and inspect /health. Check version, ready status, adminConfigured, publisherConfigured, makeConfigured, telegramConfigured and optionally onDemandConfigured. These flags check configuration locally and do not exercise external services.
 5. In WARDROBELY-TELEGRAM-AGENT, keep Telegram Watch Updates as the only trigger. Configure the HTTP module with its own API key connection. Header name Authorization, value Bearer followed by a space and TELEGRAM_MAKE_TOKEN. Restrict the allowed origin to https://wardrobely-worker.hagayo.workers.dev with no path. Keep redirects off, POST /api/telegram, URL encoded body and 300 second timeout. Save and activate. Never put the secret in a mapped field or reuse the publication credential.
 6. Send /start and היום. Rate a photo and choose an outfit. Refresh the website to see the selection. A Telegram message beginning with לוק: and non-empty instructions starts a paid request. Do not use it as a connectivity test.
+
+## Item numbering
+
+The website and Telegram use the same item sequence per category. IDs and JPEG names match (for example, sweater-005 and wardrobe/sweaters/sweater-005.jpg). Shorts share the pants sequence. The Worker starts from existing numeric IDs and leaves old UUID and hash names unchanged. No manual catalog migration is required.
+
+Preserve the catalog's retiredThrough counters when editing R2 manually. Deleting an item keeps its number retired so old buttons cannot target a replacement. A conditional image write skips occupied filenames. The catalog can contain an opaque uploadRef for retry detection, separate from the public item ID. No new bindings, Make mappings or secrets are needed.
 
 ## Data and recovery
 

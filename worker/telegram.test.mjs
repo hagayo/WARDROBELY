@@ -359,6 +359,8 @@ try {
     assert.equal(downloads.length, 1);
     assert.equal(plans.length, operations);
     assert.equal(list.at(-1).category, 'shirts');
+    assert.equal(list.at(-1).id, 'shirt-003');
+    assert.equal(list.at(-1).image, 'wardrobe/shirts/shirt-003.jpg');
     assert.equal(list.at(-1).available, true);
     assert.ok(!JSON.stringify(list).includes('טקסט פרטי'));
     const stored = await fetch(new URL(list.at(-1).image, base));
@@ -402,8 +404,43 @@ try {
     assert.equal(list.length, before + 1);
     assert.equal(list.at(-1).category, 'pants');
     assert.equal(list.at(-1).shorts, true);
+    assert.equal(list.at(-1).id, 'pants-005');
     assert.equal(downloads.at(-1), 'documents/document.jpg');
     assert.equal((await bucket.get(list.at(-1).image)).size > 100, true);
+  });
+  await test('Telegram and web share a sequence, even if a Telegram success needs a retry', async () => {
+    const ledger = 'internal/telegram-uploads.json';
+    const key = 'wardrobe/catalog.json';
+    const before = (await read(key)).items.length;
+    await update('', { photoId: 'third', sourceMessage: '58' });
+    const choice = sent.at(-1).reply_markup.inline_keyboard[0][1].callback_data;
+    const pending = await read(ledger);
+    const body = new FormData();
+    body.set('category', 'sweaters');
+    body.set(
+      'image',
+      new Blob([garmentBytes], { type: 'image/jpeg' }),
+      'item.jpg',
+    );
+    await Promise.all([cb(choice), post('api/items', body, admin, 201)]);
+    const saved = await read(key);
+    assert.equal(saved.items.length, before + 2);
+    assert.deepEqual(
+      saved.items
+        .slice(before)
+        .map((x) => x.id)
+        .sort(),
+      ['sweater-001', 'sweater-002'],
+    );
+    assert.ok(!JSON.stringify(saved).includes(choice.split(':')[1]));
+    // Simulate loss of the completion acknowledgement after the catalog commit.
+    await put(ledger, pending);
+    await cb(choice);
+    assert.deepEqual(await read(key), saved);
+    assert.equal(
+      (await bucket.list({ prefix: 'wardrobe/sweaters/' })).objects.length,
+      2,
+    );
   });
   await test('invalid and oversized uploads cannot change the catalog', async () => {
     const before = await read('wardrobe/catalog.json');

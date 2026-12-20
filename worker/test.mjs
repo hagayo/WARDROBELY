@@ -33,7 +33,7 @@ try {
   const bucket = await worker.getR2Bucket('WARDROBE_BUCKET');
   await bucket.put('wardrobe/catalog.json', '{"version":1,"items":[]}');
   await bucket.put('archive/index.json', '[]');
-  await call('health', 200);
+  assert.equal((await call('health', 200)).version, 'wardrobely-5.3');
   await call('import/today.json', 401, 'PUT');
   await call('api/items', 401, 'POST', publisher);
   await call('api/items', 401, 'POST', 'bad');
@@ -50,6 +50,8 @@ try {
   form.set('category', 'shirts');
   form.set('image', photo(1), 'test.jpg');
   const item = await call('api/items', 201, 'POST', owner, form);
+  assert.equal(item.id, 'shirt-001');
+  assert.equal(item.catalog.items[0].image, 'wardrobe/shirts/shirt-001.jpg');
   const path = 'api/items/' + item.id;
   await call(item.catalog.items[0].image, 200);
   await call(path, 401, 'DELETE', publisher);
@@ -61,13 +63,16 @@ try {
   await call(path, 200, 'DELETE', owner);
   await call(item.catalog.items[0].image, 404);
   // All acknowledged uploads must survive other simultaneous catalog writes.
-  const parallel = await Promise.all(
-    ['shirts', 'shorts', 'shoes'].map((category) => {
-      const body = new FormData();
-      body.set('category', category);
-      body.set('image', photo(1), 'item.jpg');
-      return call('api/items', 201, 'POST', owner, body);
-    }),
+  const upload = (category) => {
+    const body = new FormData();
+    body.set('category', category);
+    body.set('image', photo(1), 'item.jpg');
+    return call('api/items', 201, 'POST', owner, body);
+  };
+  const parallel = await Promise.all(['shirts', 'shorts', 'shoes'].map(upload));
+  assert.deepEqual(
+    parallel.map((x) => x.id),
+    ['shirt-002', 'pants-001', 'shoes-001'],
   );
   const stored = (await call('wardrobe/catalog.json', 200)).items;
   assert.equal(stored.length, 3);
@@ -78,6 +83,58 @@ try {
     await call(row.image, 200);
   }
   assert.ok(stored.some((row) => row.category === 'pants' && row.shorts));
+  assert.equal((await upload('pants')).id, 'pants-002');
+  // Mixed legacy formats, a gap, and an existing highest number, out of order.
+  const catalog = await call('wardrobe/catalog.json', 200);
+  for (const suffix of [
+    '004',
+    '001',
+    randomUUID(),
+    '123456789012345678901234',
+  ]) {
+    const id = 'sweater-' + suffix;
+    catalog.items.push({
+      id,
+      category: 'sweaters',
+      image: 'wardrobe/sweaters/' + id + '.jpg',
+    });
+  }
+  await bucket.put('wardrobe/catalog.json', JSON.stringify(catalog));
+  const sweaters = await Promise.all(
+    Array.from({ length: 4 }, () => upload('sweaters')),
+  );
+  assert.deepEqual(sweaters.map((x) => x.id).sort(), [
+    'sweater-005',
+    'sweater-006',
+    'sweater-007',
+    'sweater-008',
+  ]);
+  const saved = await call('wardrobe/catalog.json', 200);
+  assert.equal(saved.items.length, catalog.items.length + 4);
+  assert.deepEqual(saved.items.slice(0, catalog.items.length), catalog.items);
+  for (const { id } of sweaters) {
+    const key = 'wardrobe/sweaters/' + id + '.jpg';
+    assert.equal(saved.items.find((x) => x.id === id).image, key);
+    await call(key, 200);
+  }
+  await call('api/items/sweater-008', 200, 'DELETE', owner);
+  assert.equal((await upload('sweaters')).id, 'sweater-009');
+  await call('api/items/sweater-008', 404, 'DELETE', owner);
+  // Never overwrite an unindexed object, even one with identical content.
+  const orphan = 'wardrobe/coats/coat-001.jpg';
+  await bucket.put(orphan, 'keep');
+  assert.equal((await upload('coats')).id, 'coat-002');
+  assert.equal(await (await bucket.get(orphan)).text(), 'keep');
+  // Deleting the highest pre-upgrade ID before any upload also preserves it.
+  const prior = await call('wardrobe/catalog.json', 200);
+  prior.items.push({
+    id: 'shoes-999',
+    category: 'shoes',
+    image: 'wardrobe/shoes/shoes-999.jpg',
+  });
+  await bucket.put('wardrobe/catalog.json', JSON.stringify(prior));
+  await call('api/items/shoes-999', 200, 'DELETE', owner);
+  assert.equal((await upload('shoes')).id, 'shoes-1000');
   const date = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Jerusalem',
   }).format(new Date());
