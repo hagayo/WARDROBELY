@@ -1,25 +1,4 @@
-const whitePhotos = new Set([
-  'shirts/001-red-billabong.webp',
-  'shirts/002-purple-lakers.webp',
-  'shirts/003-navy-burgundy-gray.webp',
-  'shirts/004-pink-geometric.webp',
-  'shirts/005-black-billabong.webp',
-  'sweaters/001-gray-white-stripes.webp',
-  'coats/001-blue-hooded-gray-fur-lined.webp',
-  'pants/001-navy-plaid.webp',
-  'pants/002-shorts-light-blue.webp',
-  'pants/003-shorts-beige.webp',
-  'pants/004-shorts-orange-real-madrid-9.webp',
-  'pants/006-long-navy-straight.webp',
-  'pants/007-long-stone-pleated.webp',
-  'pants/008-long-dark-wide.webp',
-  'pants/009-long-terracotta.webp',
-  'pants/010-long-taupe-check.webp',
-  'shoes/001-tan-hiking-boots-orange-laces.webp',
-  'shoes/002-nike-white-blue-multicolor.webp',
-  'shoes/003-columbia-black-mesh.webp',
-  'shoes/004-nike-gray-blue.webp',
-]);
+const mediaRoot = 'https://wardrobely-worker.hagayo.workers.dev/';
 const $ = (selector) => document.querySelector(selector);
 const requested = new URLSearchParams(location.search).get('view');
 const tabs = [...document.querySelectorAll('nav button[data-page]')];
@@ -58,13 +37,13 @@ function selectLook(value) {
     button.textContent = active ? '✓ הבחירה שלי' : 'בחירת הלוק';
   }
 }
-function card({ batch, format, id, label, date }) {
+function card({ base, batch, format, id, label, date }) {
   const article = document.createElement('article');
   const link = document.createElement('a');
   const image = new Image();
   image.alt = label || 'לוק ' + id;
   image.loading = 'lazy';
-  link.href = 'archive/' + batch + '/outfit-' + id + '.' + format;
+  link.href = base + 'archive/' + batch + '/outfit-' + id + '.' + format;
   image.src = link.href;
   link.append(image);
   article.append(link);
@@ -119,7 +98,8 @@ function render(groups) {
 }
 function showItems(catalog) {
   const root = document.getElementById(page);
-  const shorts = (name) => name.includes('-shorts-');
+  const shorts = (item) =>
+    item.shorts ?? item.sourceFilename?.includes('-shorts-');
   const groups = [
     ['shirts', 'חולצות'],
     ['sweaters', 'סוודרים'],
@@ -129,35 +109,21 @@ function showItems(catalog) {
     ['shoes', 'נעליים'],
   ];
   for (const [folder, title, include] of groups) {
-    const files = catalog[folder] || [];
+    const files = catalog.items.filter((item) => item.category === folder);
     const names = include ? files.filter(include) : files;
     if (!names.length) continue;
     const heading = document.createElement('h2');
     heading.textContent = title;
     const grid = document.createElement('div');
     grid.className = 'items';
-    names.forEach((name, i) => {
+    names.forEach((item, i) => {
       const link = document.createElement('a');
-      const original = 'wardrobe/' + folder + '/' + encodeURIComponent(name);
-      link.dataset.item = original;
-      link.href = whitePhotos.has(folder + '/' + name)
-        ? 'wardrobe/white/' + folder + '/' + encodeURIComponent(name)
-        : original;
+      link.dataset.item = item.id;
+      link.href = mediaRoot + item.image;
       const image = new Image();
       image.loading = 'lazy';
       image.alt = title + ' · ' + (i + 1);
-      if (link.href.includes('/white/')) {
-        image.addEventListener(
-          'error',
-          () => {
-            link.href = original;
-            image.src = original;
-          },
-          { once: true },
-        );
-      }
-      image.src = sessionPhotos.get(original) || link.href;
-      if (sessionPhotos.has(original)) link.href = image.src;
+      image.src = link.href;
       link.append(image);
       grid.append(link);
     });
@@ -174,7 +140,7 @@ function indexLooks(batches) {
     const { date, batch, format, outfits, labels } = entry;
     if (
       !/^\d{4}-\d{2}-\d{2}-\d+$/.test(batch) ||
-      !['png', 'webp'].includes(format)
+      !['png', 'webp', 'jpg'].includes(format)
     )
       continue;
     if (!groups.has(date)) groups.set(date, []);
@@ -183,6 +149,7 @@ function indexLooks(batches) {
       if (Number.isInteger(id))
         groups.get(date).push({
           date,
+          base: entry.local ? new URL('.', document.baseURI).href : mediaRoot,
           batch,
           format,
           id,
@@ -194,15 +161,6 @@ function indexLooks(batches) {
   return groups;
 }
 
-const sessionPhotos = new Map();
-function registerItem(catalog, path, url) {
-  sessionPhotos.set(path, url);
-  sources.items.data = catalog;
-  const panel = $('#items');
-  panel.replaceChildren();
-  delete panel.dataset.ready;
-  display();
-}
 const panels = [...document.querySelectorAll('main > div[id]')];
 const sources = {
   looks: { path: 'archive/index.json', parse: indexLooks },
@@ -246,13 +204,45 @@ function display() {
   panel.dataset.ready = 'true';
 }
 
+async function readJson(url) {
+  const response = await fetch(url, {
+    cache: 'no-cache',
+    signal: AbortSignal.timeout(15000),
+  });
+  if (!response.ok) throw Error('HTTP ' + response.status);
+  return response.json();
+}
+
+// Temporary bridge while the daily job still publishes PNGs to Pages.
+async function readArchive(path) {
+  const [remote, local] = await Promise.allSettled([
+    readJson(mediaRoot + path),
+    readJson(path),
+  ]);
+  const hasRemote = Array.isArray(remote.value);
+  if (!hasRemote && !Array.isArray(local.value))
+    throw Error('Archive unavailable');
+  const rows = (hasRemote ? remote.value : []).map((row) => ({
+    ...row,
+    local: false,
+  }));
+  const known = new Set(rows.map((row) => row.batch));
+  for (const row of Array.isArray(local.value) ? local.value : []) {
+    if (hasRemote && row.batch <= '2026-12-19-01') continue;
+    if (!known.has(row.batch)) rows.push({ ...row, local: true });
+  }
+  return rows;
+}
+
 async function loadSource(source) {
   source.failed = false;
   if (source === sourceForPage()) display();
   try {
-    const response = await fetch(source.path, { cache: 'no-cache' });
-    if (!response.ok) throw Error('HTTP ' + response.status);
-    source.data = source.parse(await response.json());
+    const data =
+      source === sources.looks
+        ? await readArchive(source.path)
+        : await readJson(mediaRoot + source.path);
+    source.data = source.parse(data);
     if (source === sources.looks) {
       for (const date of source.data.keys())
         dates.add(new Option(dateLabel(date), date));
@@ -268,6 +258,7 @@ function switchView(tab) {
   if (page === tab.dataset.page) return;
   page = tab.dataset.page;
   $('#add').hidden = page !== 'items';
+
   for (const button of tabs) {
     if (button === tab) button.setAttribute('aria-current', 'page');
     else button.removeAttribute('aria-current');
@@ -294,3 +285,11 @@ dates.onchange = () => render(sources.looks.data);
 for (const tab of tabs) tab.onclick = () => switchView(tab);
 switchView(tabs.find((tab) => tab.dataset.page === requested) || tabs[0]);
 Object.values(sources).forEach(loadSource);
+
+function registerItem(catalog) {
+  sources.items.data = catalog;
+  const panel = $('#items');
+  panel.replaceChildren();
+  delete panel.dataset.ready;
+  display();
+}
