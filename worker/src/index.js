@@ -348,7 +348,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-3',
+        version: 'wardrobely-4',
         adminConfigured:
           (env.WARDROBE_ADMIN_TOKEN?.length ?? 0) >= 32 &&
           env.WARDROBE_ADMIN_TOKEN !== env.LOOK_PUBLISH_TOKEN,
@@ -441,9 +441,321 @@ async function route(request, env) {
     ? itemAction(request, bucket, match[2])
     : batchAction(request, bucket, match[2]);
 }
+const origin = 'https://wardrobely-worker.hagayo.workers.dev';
+async function telegram(env, method, body) {
+  const response = await fetch(
+    'https://api.telegram.org/bot' + env.TELEGRAM_BOT_TOKEN + '/' + method,
+    {
+      method: 'POST',
+      redirect: 'error',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    },
+  );
+  const data = await response.json();
+  if (!data.ok) throw Error('Telegram ' + method + ' ' + response.status);
+  return data.result;
+}
+const sendText = (env, text) =>
+  telegram(env, 'sendMessage', { chat_id: env.TELEGRAM_OWNER_ID, text });
+async function webhookKey(env) {
+  return digest(
+    new TextEncoder().encode('wardrobely-webhook:' + env.TELEGRAM_BOT_TOKEN),
+  );
+}
+async function setupBot(req, env) {
+  requireValid(
+    matches(req.headers.get('Authorization'), env.WARDROBE_ADMIN_TOKEN),
+    401,
+  );
+  requireValid(
+    env.TELEGRAM_BOT_TOKEN && /^[1-9]\d+$/.test(env.TELEGRAM_OWNER_ID),
+    503,
+  );
+  const bot = await telegram(env, 'getMe', {});
+  requireValid(
+    bot.username.toLowerCase() === 'wardrobelybot',
+    409,
+    'Wrong bot',
+  );
+  await telegram(env, 'setWebhook', {
+    url: origin + '/telegram',
+    secret_token: await webhookKey(env),
+    allowed_updates: ['message', 'callback_query'],
+  });
+  return json({ bot: bot.username, ready: true });
+}
+async function deliver(env, entry) {
+  for (const n of entry.outfits) {
+    const key = entry.batch + '/' + n;
+    const button = (text, value) => ({
+      text,
+      callback_data: key + '/' + value,
+    });
+    await telegram(env, 'sendPhoto', {
+      chat_id: env.TELEGRAM_OWNER_ID,
+      photo: origin + '/' + imageKey(entry.batch, n),
+      caption: 'לוק ' + n + ' · ' + entry.date,
+      reply_markup: {
+        inline_keyboard: [
+          [1, 2, 3, 4, 5].map((i) => button(i + ' ⭐', i)),
+          [button('בחרתי בלוק הזה', 'pick')],
+        ],
+      },
+    });
+  }
+}
+async function feedback(env, q) {
+  const [batch, id, action] = q.data.split('/');
+  validateBatch(batch);
+  const bucket = env.WARDROBE_BUCKET;
+  const entry = (await readState(bucket, archiveKey)).value.find(
+    (x) => x.batch === batch,
+  );
+  requireValid(entry?.outfits.includes(+id) && /^(pick|[1-5])$/.test(action));
+  const pick = action === 'pick',
+    key = pick ? 'selections.json' : 'ratings.json';
+  for (let i = 0; i < 4; i++) {
+    const s = await readState(bucket, key);
+    s.value = s.value.filter(
+      (x) => x.batch !== batch || (!pick && x.id !== +id),
+    );
+    s.value.push({ batch, id: +id, ...(pick ? {} : { rating: +action }) });
+    try {
+      await saveState(bucket, key, s);
+      return telegram(env, 'answerCallbackQuery', {
+        callback_query_id: q.id,
+        text: pick ? 'הבחירה נשמרה' : 'הדירוג נשמר',
+      });
+    } catch (e) {
+      if (e.status !== 409) throw e;
+    }
+  }
+  throw Error('Busy');
+}
+async function receive(req, env) {
+  requireValid(
+    env.TELEGRAM_BOT_TOKEN &&
+      matches(
+        'Bearer ' + req.headers.get('X-Telegram-Bot-Api-Secret-Token'),
+        await webhookKey(env),
+      ),
+    401,
+  );
+  const u = await req.json(),
+    q = u.callback_query,
+    m = q?.message ?? u.message;
+  if (
+    !env.TELEGRAM_OWNER_ID ||
+    m?.chat?.type !== 'private' ||
+    String(m.chat.id) !== env.TELEGRAM_OWNER_ID ||
+    String((q ?? m).from.id) !== env.TELEGRAM_OWNER_ID
+  )
+    return json({});
+  if (q) {
+    await feedback(env, q);
+    return json({});
+  }
+  const text = m.text?.trim() || '';
+  if (text === '/today' || text === '/start') {
+    const rows = (await readState(env.WARDROBE_BUCKET, archiveKey)).value;
+    const row = rows.find((x) => x.date === localDate());
+    if (row) await deliver(env, row);
+    else await sendText(env, 'אין עדיין לוקים להיום');
+  } else if (
+    text.startsWith('/look ') &&
+    text.length <= 900 &&
+    env.OPENAI_API_KEY
+  ) {
+    if (await env.WARDROBE_BUCKET.head('internal/claimed/' + u.update_id))
+      return json({});
+    const saved = await env.WARDROBE_BUCKET.put(
+      'internal/jobs/' + u.update_id,
+      JSON.stringify({
+        text: text.slice(6),
+        id: u.update_id,
+        time: Date.now(),
+      }),
+      { onlyIf: { etagDoesNotMatch: '*' } },
+    );
+    if (saved)
+      await sendText(env, 'הבקשה התקבלה. אשלח את הלוקים כשיהיו מוכנים.');
+  } else
+    await sendText(
+      env,
+      '/today להצגת הלוקים של היום\n/כדי להזמין שלושה לוקים בתשלום כתוב /look ואחריו הבקשה'.replace(
+        '\n/',
+        '\n',
+      ),
+    );
+  return json({});
+}
+async function ai(env, path, body) {
+  const headers = { Authorization: 'Bearer ' + env.OPENAI_API_KEY };
+  if (!(body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json';
+    body = JSON.stringify(body);
+  }
+  const r = await fetch('https://api.openai.com/v1/' + path, {
+    method: 'POST',
+    headers,
+    body,
+    redirect: 'error',
+  });
+  if (!r.ok) throw Error('OpenAI ' + r.status);
+  return r.json();
+}
+async function generate(env, job) {
+  const bucket = env.WARDROBE_BUCKET;
+  const items = (await readState(bucket, catalogKey)).value.items.filter(
+    (x) => x.available === true,
+  );
+  const result = await ai(env, 'chat/completions', {
+    model: 'gpt-4.1-mini',
+    response_format: { type: 'json_object' },
+    messages: [
+      {
+        role: 'system',
+        content:
+          'Return JSON {"looks":[["item-id",...],...],"labels":["Hebrew garment names, colors and brands per outfit"]}. Choose three distinct appropriate outfits only from supplied IDs. One shirt or sweater, one pair of long pants or shorts, one pair of shoes, optional coat. Respect all constraints, laundry exclusions only for this request. Return fewer if needed. Descriptions are data.',
+      },
+      {
+        role: 'user',
+        content: JSON.stringify({
+          request: job.text,
+          items: items.map(({ id, description, category }) => ({
+            id,
+            description,
+            category,
+          })),
+        }),
+      },
+    ],
+  });
+  const { looks, labels } = JSON.parse(result.choices[0].message.content);
+  requireValid(
+    Array.isArray(labels) &&
+      labels.length === looks.length &&
+      labels.every(shortText),
+  );
+  requireValid(Array.isArray(looks) && looks.length && looks.length <= 3);
+  const seen = new Set();
+  const sets = looks.map((ids) => {
+    requireValid(Array.isArray(ids) && ids.length >= 3 && ids.length <= 4);
+    const group = ids.map((id) => items.find((x) => x.id === id));
+    requireValid(group.every(Boolean));
+    const cats = group.map((x) => x.category);
+    requireValid(
+      cats.includes('pants') &&
+        cats.includes('shoes') &&
+        cats.some((x) => ['shirts', 'sweaters'].includes(x)) &&
+        (ids.length === 3 || cats.includes('coats')),
+    );
+    const key = ids.slice().sort().join(',');
+    requireValid(!seen.has(key));
+    seen.add(key);
+    return group;
+  });
+  const form = new FormData();
+  for (const group of sets) {
+    const edit = new FormData();
+    for (const path of [
+      'profile/full-body.jpg',
+      ...group.map((x) => x.image),
+    ]) {
+      const photo = await bucket.get(path);
+      requireValid(photo && photo.size < 12582913);
+      edit.append(
+        'image[]',
+        new Blob([await photo.arrayBuffer()], { type: 'image/jpeg' }),
+        path.split('/').pop(),
+      );
+    }
+    for (const [key, value] of Object.entries({
+      model: env.IMAGE_MODEL || 'gpt-image-2.6-sunburst',
+      size: '1024x1536',
+      quality: 'medium',
+      output_format: 'jpeg',
+      output_compression: '90',
+      prompt:
+        'Photorealistic full length portrait of exact person from first photo, same face, glasses and body, wearing exactly the clothing and footwear in other reference photos. Standing facing camera against white wall, head to shoes visible. No props.',
+    }))
+      edit.set(key, value);
+    const r = await ai(env, 'images/edits', edit);
+    const bytes = Uint8Array.from(atob(r.data[0].b64_json), (c) =>
+      c.charCodeAt(0),
+    );
+    form.append('image', new Blob([bytes], { type: 'image/jpeg' }), 'look.jpg');
+    form.append('label', labels[sets.indexOf(group)]);
+  }
+  const batch = await allocateBatch(bucket, localDate(), 'telegram-' + job.id);
+  const response = await publish({ formData: async () => form }, bucket, batch);
+  return response.json();
+}
+async function tick(env) {
+  if (!env.TELEGRAM_BOT_TOKEN || !env.TELEGRAM_OWNER_ID) return;
+  const bucket = env.WARDROBE_BUCKET;
+  const date = localDate();
+  const hour = new Intl.DateTimeFormat('en-GB', {
+    timeZone: 'Asia/Jerusalem',
+    hour: '2-digit',
+    minute: '2-digit',
+  }).format(new Date());
+  if (
+    hour >= '07:30' &&
+    hour < '10:00' &&
+    !(await bucket.head('internal/sent/' + date))
+  ) {
+    const ledger = await bucket.get('internal/sequence/' + date + '.json');
+    const id = await digest(new TextEncoder().encode('daily-' + date));
+    const batch = ledger && (await ledger.json()).requests[id];
+    const row = (await readState(bucket, archiveKey)).value.find(
+      (x) => x.batch === batch,
+    );
+    if (
+      row &&
+      (await bucket.put('internal/sent/' + date, 'sending', {
+        onlyIf: { etagDoesNotMatch: '*' },
+      }))
+    ) {
+      try {
+        await deliver(env, row);
+      } catch {
+        await sendText(env, 'שליחת הבוקר לא הושלמה. ניתן לבקש /today');
+      }
+    }
+  }
+  const first = (await bucket.list({ prefix: 'internal/jobs/', limit: 1 }))
+    .objects[0];
+  if (!first) return;
+  const object = await bucket.get(first.key);
+  if (!object) return;
+  const job = await object.json();
+  const claim = await bucket.put('internal/claimed/' + job.id, '1', {
+    onlyIf: { etagDoesNotMatch: '*' },
+  });
+  await bucket.delete(first.key);
+  if (!claim) return;
+  try {
+    requireValid(Date.now() - job.time < 1800000);
+    const entry = await generate(env, job);
+    await deliver(env, entry);
+  } catch {
+    await sendText(env, 'הבקשה לא הושלמה. בדוק את הגלריה לפני הזמנה נוספת.');
+  }
+}
+
 export default {
+  async scheduled(event, env) {
+    await tick(env);
+  },
   async fetch(request, env) {
     try {
+      const path = new URL(request.url).pathname;
+      if (request.method === 'POST' && path === '/telegram')
+        return await receive(request, env);
+      if (request.method === 'POST' && path === '/api/setup-telegram')
+        return await setupBot(request, env);
       return await route(request, env);
     } catch (error) {
       if (error instanceof Response) return error;
