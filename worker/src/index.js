@@ -348,7 +348,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-4',
+        version: 'wardrobely-4.1',
         adminConfigured:
           (env.WARDROBE_ADMIN_TOKEN?.length ?? 0) >= 32 &&
           env.WARDROBE_ADMIN_TOKEN !== env.LOOK_PUBLISH_TOKEN,
@@ -557,13 +557,17 @@ async function receive(req, env) {
     return json({});
   }
   const text = m.text?.trim() || '';
-  if (text === '/today' || text === '/start') {
+  const lookRequest = text.startsWith('לוק:') ? text.slice('לוק:'.length).trim() : '';
+  if (text === 'היום') {
     const rows = (await readState(env.WARDROBE_BUCKET, archiveKey)).value;
-    const row = rows.find((x) => x.date === localDate());
-    if (row) await deliver(env, row);
+    const today = localDate();
+    const matchesToday = rows.filter((x) => x.date === today);
+    if (matchesToday.length) {
+      for (const row of matchesToday) await deliver(env, row);
+    }
     else await sendText(env, 'אין עדיין לוקים להיום');
   } else if (
-    text.startsWith('/look ') &&
+    lookRequest &&
     text.length <= 900 &&
     env.OPENAI_API_KEY
   ) {
@@ -572,7 +576,7 @@ async function receive(req, env) {
     const saved = await env.WARDROBE_BUCKET.put(
       'internal/jobs/' + u.update_id,
       JSON.stringify({
-        text: text.slice(6),
+        text: lookRequest,
         id: u.update_id,
         time: Date.now(),
       }),
@@ -583,10 +587,7 @@ async function receive(req, env) {
   } else
     await sendText(
       env,
-      '/today להצגת הלוקים של היום\n/כדי להזמין שלושה לוקים בתשלום כתוב /look ואחריו הבקשה'.replace(
-        '\n/',
-        '\n',
-      ),
+      'היום להצגת הלוקים של היום\nלוק: ואחריו הבקשה ליצירת לוקים חדשים בתשלום',
     );
   return json({});
 }
@@ -721,7 +722,7 @@ async function tick(env) {
       try {
         await deliver(env, row);
       } catch {
-        await sendText(env, 'שליחת הבוקר לא הושלמה. ניתן לבקש /today');
+        await sendText(env, 'שליחת הבוקר לא הושלמה. אפשר לשלוח ״היום״');
       }
     }
   }
