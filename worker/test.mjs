@@ -33,7 +33,25 @@ try {
   const bucket = await worker.getR2Bucket('WARDROBE_BUCKET');
   await bucket.put('wardrobe/catalog.json', '{"version":1,"items":[]}');
   await bucket.put('archive/index.json', '[]');
-  assert.equal((await call('health', 200)).version, 'wardrobely-5.4');
+  assert.equal((await call('health', 200)).version, 'wardrobely-5.5');
+  for (const kind of ['originals', 'tryons']) {
+    const folder = 'inspirations/' + kind + '/';
+    const index = folder + 'index.json';
+    assert.deepEqual(await call(index, 200), []);
+    const rows = Array.from({ length: 31 }, (_, n) => ({
+      inspirationId: 'insp_' + n,
+      image: folder + n + '.jpg',
+    }));
+    await bucket.put(index, JSON.stringify(rows));
+    await bucket.put(rows[0].image, 'visible');
+    await bucket.put(rows[30].image, 'hidden');
+    assert.deepEqual(await call(index, 200), rows.slice(0, 30));
+    assert.equal(await call(rows[0].image, 200), 'visible');
+    await call(rows[30].image, 404);
+    await call(folder + 'private.json', 404);
+    await bucket.delete(index);
+    await call(rows[0].image, 404);
+  }
   await call('import/today.json', 401, 'PUT');
   await call('api/items', 401, 'POST', publisher);
   await call('api/items', 401, 'POST', 'bad');

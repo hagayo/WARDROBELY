@@ -9,7 +9,6 @@ const today = new Intl.DateTimeFormat('sv-SE', {
 const key = 'wardrobely:' + today;
 const statusLine = $('[role=status]');
 const dates = $('select');
-const search = $('input');
 let chosen;
 try {
   chosen = localStorage.getItem(key);
@@ -21,14 +20,6 @@ function dateLabel(date) {
     timeZone: 'Asia/Jerusalem',
   });
 }
-function normalize(text) {
-  return text
-    .toLowerCase()
-    .replace(/['’׳]/g, '')
-    .replace(/ם/g, 'מ')
-    .replace(/ן/g, 'נ')
-    .trim();
-}
 function selectLook(value) {
   chosen = value;
   for (const button of document.querySelectorAll('article button')) {
@@ -37,13 +28,16 @@ function selectLook(value) {
     button.textContent = active ? '✓ הבחירה שלי' : 'בחירת הלוק';
   }
 }
-function card({ base, batch, format, id, label, date }) {
+function outfitUrl({ batch, format, id }) {
+  return mediaRoot + 'archive/' + batch + '/outfit-' + id + '.' + format;
+}
+function card({ batch, format, id, label, date }) {
   const article = document.createElement('article');
   const link = document.createElement('a');
   const image = new Image();
   image.alt = label || 'לוק ' + id;
   image.loading = 'lazy';
-  link.href = base + 'archive/' + batch + '/outfit-' + id + '.' + format;
+  link.href = outfitUrl({ batch, format, id });
   image.src = link.href;
   link.append(image);
   article.append(link);
@@ -65,32 +59,12 @@ function card({ base, batch, format, id, label, date }) {
   return article;
 }
 function render(groups) {
-  const words = normalize(page === 'search' ? search.value : '').split(/\s+/);
-  const phrase = words.join(' ');
-  const exact =
-    page === 'search' &&
-    words.length > 1 &&
-    [...groups.values()].some((items) =>
-      items.some((item) => item.keywords.includes(phrase)),
-    );
   const root = document.getElementById(page);
   root.replaceChildren();
-  for (const [date, items] of groups) {
-    if (page === 'today' && date !== today) continue;
-    if (page === 'archive' && date !== dates.value) continue;
-    const matches = items.filter((item) =>
-      exact
-        ? item.keywords.includes(phrase)
-        : words.every((word) => item.keywords.includes(word)),
-    );
-    if (!matches.length) continue;
-    if (page === 'search') {
-      const heading = document.createElement('h2');
-      heading.textContent = dateLabel(date);
-      root.append(heading);
-    }
+  const items = groups.get(page === 'today' ? today : dates.value);
+  if (items?.length) {
     const row = document.createElement('section');
-    row.append(...matches.map(card));
+    row.append(...items.map(card));
     root.append(row);
   }
   updateStatus();
@@ -149,12 +123,11 @@ function indexLooks(batches) {
       if (Number.isInteger(id))
         groups.get(date).push({
           date,
-          base: mediaRoot,
           batch,
           format,
           id,
           label,
-          keywords: normalize(label + ' ' + date + ' ' + dateLabel(date)),
+          inspirationId: entry.inspirationId,
         });
     });
   }
@@ -168,6 +141,7 @@ const sources = {
 };
 
 function sourceForPage() {
+  if (page === 'inspirations') return null;
   return page === 'items' ? sources.items : sources.looks;
 }
 
@@ -182,10 +156,11 @@ function updateStatus() {
 
 function display() {
   const source = sourceForPage();
-  const ready = Boolean(source.data);
+  const ready = Boolean(source?.data);
   $('time').hidden = page !== 'today';
-  search.hidden = page !== 'search' || !ready;
+  $('#modes').hidden = page !== 'inspirations';
   $('label').hidden = page !== 'archive' || !ready;
+  if (page === 'inspirations') return showInspirations();
   if (!ready) {
     statusLine.hidden = false;
     statusLine.textContent = 'טוען…';
@@ -204,11 +179,12 @@ function display() {
   panel.dataset.ready = 'true';
 }
 
-async function readJson(url) {
+async function readJson(url, optional = false) {
   const response = await fetch(url, {
     cache: 'no-cache',
     signal: AbortSignal.timeout(15000),
   });
+  if (optional && response.status === 404) return [];
   if (!response.ok) throw Error('HTTP ' + response.status);
   return response.json();
 }
@@ -248,6 +224,128 @@ async function loadSource(source) {
   if (source === sourceForPage()) display();
 }
 
+const modes = [...document.querySelectorAll('#modes button')];
+let mode = 'originals';
+let viewRequest = 0;
+const captions = {
+  originals: 'תמונת ההשראה',
+  tryons: 'אני בלוק המקורי',
+  closet: 'אני בלוק דומה מהארון שלי',
+};
+
+async function libraryPhotos(kind) {
+  const folder = 'inspirations/' + kind + '/';
+  const rows = await readJson(mediaRoot + folder + 'index.json', true);
+  return rows
+    .filter(
+      (row) =>
+        typeof row.inspirationId === 'string' &&
+        row.inspirationId &&
+        row.image?.startsWith(folder) &&
+        /^[a-zA-Z0-9_-]+\.jpg$/.test(row.image.slice(folder.length)),
+    )
+    .slice(0, 30)
+    .map((row) => ({
+      ...row,
+      kind,
+      url: mediaRoot + row.image,
+    }));
+}
+
+function photoLink({ url, kind }) {
+  const link = document.createElement('a');
+  link.href = url;
+  const image = new Image();
+  image.loading = 'lazy';
+  image.alt = captions[kind];
+  image.src = url;
+  link.append(image);
+  return link;
+}
+
+async function comparisons() {
+  const [originals, tryons, archive] = await Promise.all([
+    libraryPhotos('originals'),
+    libraryPhotos('tryons'),
+    readJson(mediaRoot + sources.looks.path),
+  ]);
+  // Join by ID even when one of the independently retained photos has expired.
+  const groups = new Map();
+  function add(photo) {
+    if (!photo.inspirationId) return;
+    const id = photo.inspirationId;
+    if (!groups.has(id)) groups.set(id, new Map());
+    const group = groups.get(id);
+    if (!group.has(photo.kind)) group.set(photo.kind, photo);
+  }
+  originals.forEach(add);
+  tryons.forEach(add);
+  for (const outfits of indexLooks(archive).values()) {
+    for (const look of outfits)
+      add({
+        inspirationId: look.inspirationId,
+        kind: 'closet',
+        url: outfitUrl(look),
+      });
+  }
+  const rows = [];
+  for (const group of groups.values()) {
+    if (group.size < 2) continue;
+    const row = document.createElement('div');
+    row.className = 'comparison';
+    row.tabIndex = 0;
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', 'השוואת לוקים');
+    for (const photo of group.values()) {
+      const figure = document.createElement('figure');
+      const caption = document.createElement('figcaption');
+      caption.textContent = captions[photo.kind];
+      figure.append(caption, photoLink(photo));
+      row.append(figure);
+    }
+    rows.push(row);
+  }
+  return rows;
+}
+
+async function showInspirations() {
+  const request = ++viewRequest;
+  const root = $('#inspirations');
+  root.replaceChildren();
+  statusLine.hidden = false;
+  statusLine.textContent = 'טוען…';
+  try {
+    const nodes =
+      mode === 'compare'
+        ? await comparisons()
+        : (await libraryPhotos(mode)).map(photoLink);
+    if (request !== viewRequest || page !== 'inspirations') return;
+    root.classList.toggle('library', mode !== 'compare');
+    root.append(...nodes);
+    statusLine.hidden = nodes.length > 0;
+    statusLine.textContent = {
+      originals: 'עדיין אין תמונות השראה',
+      tryons: 'חדר המדידות עדיין ריק',
+      compare: 'עדיין אין לוקים להשוואה',
+    }[mode];
+  } catch {
+    if (request !== viewRequest || page !== 'inspirations') return;
+    const retry = document.createElement('button');
+    retry.textContent = 'ניסיון חוזר';
+    retry.onclick = showInspirations;
+    statusLine.replaceChildren('טעינת ההשראות נכשלה ', retry);
+  }
+}
+
+for (const button of modes)
+  button.onclick = () => {
+    if (button.dataset.mode === mode) return;
+    mode = button.dataset.mode;
+    for (const item of modes)
+      item.setAttribute('aria-pressed', String(item === button));
+    showInspirations();
+  };
+
 function switchView(tab) {
   if (page === tab.dataset.page) return;
   page = tab.dataset.page;
@@ -274,10 +372,14 @@ $('main').addEventListener('click', (event) => {
 preview.onclick = () => preview.close();
 $('time').dateTime = today;
 $('time').textContent = dateLabel(today);
-search.oninput = () => render(sources.looks.data);
 dates.onchange = () => render(sources.looks.data);
 for (const tab of tabs) tab.onclick = () => switchView(tab);
-switchView(tabs.find((tab) => tab.dataset.page === requested) || tabs[0]);
+switchView(
+  tabs.find(
+    (tab) =>
+      tab.dataset.page === (requested === 'search' ? 'archive' : requested),
+  ) || tabs[0],
+);
 Object.values(sources).forEach(loadSource);
 loadChoice();
 

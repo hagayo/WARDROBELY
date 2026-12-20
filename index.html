@@ -4,8 +4,8 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>WARDROBELY</title>
-    <link rel="stylesheet" href="css/style.css?v=20261218-1" />
-    <script defer src="js/app.js?v=r2-5"></script>
+    <link rel="stylesheet" href="css/style.css?v=inspiration-1" />
+    <script defer src="js/app.js?v=inspiration-1"></script>
     <script defer src="js/upload.js?v=r2-5.1"></script>
   </head>
   <body>
@@ -15,14 +15,18 @@
         <button type="button" aria-controls="today" data-page="today">
           הלוק היומי
         </button>
-        <button type="button" aria-controls="search" data-page="search">
-          חיפוש לוק
-        </button>
         <button type="button" aria-controls="archive" data-page="archive">
-          ארכיון
+          לוק לפי תאריך
         </button>
         <button type="button" aria-controls="items" data-page="items">
           הפריטים שלי
+        </button>
+        <button
+          type="button"
+          aria-controls="inspirations"
+          data-page="inspirations"
+        >
+          השראות
         </button>
       </nav>
     </header>
@@ -30,12 +34,17 @@
       <div class="tools">
         <button id="add" hidden type="button">＋ הוספת פריט</button
         ><time hidden></time>
-        <input
-          hidden
-          type="search"
-          aria-label="חיפוש לפי פריט, צבע או מותג"
-          placeholder="חיפוש לפי פריט, צבע או מותג"
-        />
+        <div id="modes" role="group" aria-label="תצוגת השראות" hidden>
+          <button type="button" data-mode="originals" aria-pressed="true">
+            תמונות השראה
+          </button>
+          <button type="button" data-mode="tryons" aria-pressed="false">
+            חדר המדידות שלי
+          </button>
+          <button type="button" data-mode="compare" aria-pressed="false">
+            השוואה
+          </button>
+        </div>
         <label hidden
           >בחירת תאריך
           <select></select
@@ -43,9 +52,9 @@
       </div>
       <p role="status">טוען…</p>
       <div id="today" hidden></div>
-      <div id="search" hidden></div>
       <div id="archive" hidden></div>
       <div id="items" hidden></div>
+      <div id="inspirations" hidden></div>
       <dialog aria-label="תמונה מוגדלת"><img alt="" /></dialog>
     </main>
     <dialog id="upload" aria-labelledby="uploadTitle">
@@ -93,4 +102,3 @@
     </dialog>
   </body>
 </html>
-

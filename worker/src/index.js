@@ -442,6 +442,16 @@ async function batchAction(request, bucket, batch) {
   await bucket.delete(entry.outfits.map((n) => imageKey(batch, n)));
   return json({ removed: batch });
 }
+const libraryLimit = 30;
+const libraryIndex = (kind) => 'inspirations/' + kind + '/index.json';
+
+async function readLibrary(bucket, kind) {
+  const object = await bucket.get(libraryIndex(kind));
+  const rows = object ? await object.json() : [];
+  requireValid(Array.isArray(rows), 503);
+  return { rows, etag: object?.etag };
+}
+
 async function readPublic(bucket, key, env) {
   if (key === 'health') {
     const ready =
@@ -449,7 +459,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-5.4',
+        version: 'wardrobely-5.5',
         monthlyRequestLimit,
         telegramConfigured: botReady(env),
         makeConfigured: bridgeReady(env),
@@ -468,7 +478,19 @@ async function readPublic(bucket, key, env) {
     return json((await readState(bucket, key)).value);
   if (key === 'today.json')
     return json((await readState(bucket, archiveKey)).value[0] ?? null);
-  if (key.startsWith('archive/') && key !== archiveKey) {
+  const library =
+    /^inspirations\/(originals|tryons)\/(index\.json|[a-zA-Z0-9_-]+\.jpg)$/.exec(
+      key,
+    );
+  if (library) {
+    const { rows } = await readLibrary(bucket, library[1]);
+    const visible = rows.slice(0, libraryLimit);
+    if (library[2] === 'index.json') return json(visible);
+    requireValid(
+      visible.some((row) => row.image === key),
+      404,
+    );
+  } else if (key.startsWith('archive/') && key !== archiveKey) {
     const [, batch] = key.split('/');
     const entry = (await readState(bucket, archiveKey)).value.find(
       (x) => x.batch === batch,

@@ -15,7 +15,13 @@ Use Authorization Bearer with the admin key for management.
 
 Archive visibility changes with one conditional index write. A 409 requires a refresh. Retry identical batches safely. Interrupted writes can leave unreferenced objects. Deletion removes the reference first. Review orphan objects separately. Do not run historical import after intentional deletions.
 
-## Telegram deployment (wardrobely-5.4)
+## Inspiration views (wardrobely-5.5)
+
+Open [השראות](https://hagayo.github.io/WARDROBELY/?view=inspirations) to see the two public libraries and the comparison view. Legacy search links open the date picker. GET /inspirations/originals/index.json and GET /inspirations/tryons/index.json return arrays, newest first, capped independently at 30. Missing indexes return an empty array. Each row has inspirationId, createdAt and image (a relative .jpg key in that directory). Only indexed images are public. A matching archive batch contains one outfit, source inspiration_closet and the same inspirationId. The comparison view joins the three sources by ID and displays groups with at least two photos.
+
+Run the optional browser regression with Playwright and Chromium installed in the worker development environment using `node inspirations.test.cjs`. Set CHROMIUM_PATH for a local browser binary. It uses local fixtures for all HTTP requests.
+
+## Telegram deployment (wardrobely-5.5)
 
 Start from the v3 protocol. No Cloudflare schedule or direct Worker webhook registration is required. GitHub Pages hosts only static application code. Do not run the historical importer to populate the live archive.
 

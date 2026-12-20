@@ -136,6 +136,7 @@ input {
   width: min(100%, 480px);
 }
 section,
+.library,
 .items {
   display: grid;
   gap: var(--gap);
@@ -240,7 +241,8 @@ dialog img {
   }
 }
 @media (max-width: 1000px) {
-  section {
+  section,
+  .library {
     grid-template-columns: repeat(3, minmax(0, 1fr));
   }
 }
@@ -265,6 +267,7 @@ dialog img {
     --edge: 3.5vw;
   }
   section,
+  .library,
   section:has(> article:nth-child(3):last-child) {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -284,10 +287,77 @@ dialog img {
     gap: 10px;
   }
 }
-@media (max-width: 345px) {
+@media (max-width: 390px) {
+  nav button {
+    font-size: clamp(13px, 3.85vw, 15px);
+    padding-inline: 0;
+  }
+}
+@media (max-width: 310px) {
   nav {
-    display: grid;
-    grid-template-columns: 1fr 1fr;
+    flex-wrap: wrap;
+  }
+  nav button {
+    flex-basis: 50%;
+  }
+}
+
+#modes {
+  display: flex;
+  border-radius: 12px;
+  padding: 3px;
+  background: #e8e9e2;
+}
+#modes button {
+  border: 0;
+  background: transparent;
+  padding-inline: clamp(6px, 2vw, 24px);
+  font-size: clamp(13px, 3.7vw, 17px);
+}
+#modes button[aria-pressed='true'] {
+  color: white;
+  background: var(--pine);
+}
+.comparison {
+  display: flex;
+  gap: var(--gap);
+  justify-content: center;
+  padding-bottom: 8px;
+}
+.comparison + .comparison {
+  border-top: 1px solid var(--line);
+  margin-top: var(--gap);
+  padding-top: var(--gap);
+}
+.comparison figure {
+  margin: 0;
+  min-width: 0;
+  flex: 0 1 min(48dvh, 450px);
+}
+.comparison figcaption {
+  text-align: center;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+#inspirations img {
+  background: white;
+}
+@media (max-width: 680px) {
+  .comparison {
+    justify-content: flex-start;
+    overflow-x: auto;
+    scroll-snap-type: x mandatory;
+    overscroll-behavior-inline: contain;
+  }
+  .comparison figure {
+    flex: 0 0 88%;
+    scroll-snap-align: start;
+  }
+  .comparison figcaption {
+    font-size: 15px;
+  }
+  .comparison img {
+    max-height: 68dvh;
   }
 }
 
