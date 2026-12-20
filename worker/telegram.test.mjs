@@ -27,6 +27,8 @@ const callbacks = [],
   plans = [];
 let messageId = 1000,
   broken = false,
+  rejectExact = false,
+  noMatch = false,
   invalid = false,
   serial = 100;
 const worker = new Miniflare({
@@ -89,11 +91,15 @@ const worker = new Miniflare({
       const data = await request.json();
       if (pathname === '/v1/responses') {
         plans.push(data);
+        const match = data.input[0].content.some((x) =>
+          x.image_url?.includes('/inspirations/originals/'),
+        );
         const plan = {
-          excluded: ['pants-4'],
-          looks: [1, 2, 3].map((n) => ({
+          excluded: match ? [] : ['pants-4'],
+          looks: (match ? (noMatch ? [] : [1]) : [1, 2, 3]).map((n) => ({
             items: ['shirt-1', 'pants-' + (invalid ? 4 : n), 'shoes-1'],
             label: 'תיאור ' + n,
+            ...(match ? { wearing: 'שרוולים מקופלים' } : {}),
           })),
         };
         return Response.json({
@@ -107,6 +113,8 @@ const worker = new Miniflare({
       }
       if (pathname === '/v1/images/edits') {
         edits.push(data);
+        if (rejectExact && data.images.length === 2)
+          return Response.json({}, { status: 500 });
         return Response.json({
           data: [{ b64_json: jpg(edits.length).toString('base64') }],
         });
@@ -192,6 +200,14 @@ const items = [
     image: 'wardrobe/' + category + '/' + id + '.jpg',
   };
 });
+async function openMenu(label = 'תמונה שלי') {
+  const choice = sent
+    .at(-1)
+    .reply_markup.inline_keyboard.flat()
+    .find((x) => x.text === label);
+  await cb(choice.callback_data);
+  return sent.at(-1).reply_markup.inline_keyboard.flat();
+}
 const photos = () => sent.filter((x) => x.method === 'sendPhoto');
 try {
   await put('archive/index.json', []);
@@ -350,6 +366,148 @@ try {
     assert.equal(plans.length, 31);
     assert.equal(edits.length, 90);
   });
+  const inspirations = 'inspirations/originals/index.json',
+    tryons = 'inspirations/tryons/index.json';
+  const publicRows = async (key) => {
+    const res = await fetch(new URL(key, base));
+    assert.equal(res.status, 200);
+    return res.json();
+  };
+  async function inspirationMenu() {
+    await update('private caption', {
+      photoId: 'ref',
+      sourceMessage: String(serial),
+    });
+    return openMenu('תמונת השראה');
+  }
+  await test('switch upload type, cancel or reject a stale paid button without calls or publication', async () => {
+    const calls = edits.length;
+    const options = await inspirationMenu();
+    assert.equal(options.length, 5);
+    await cb(options[3].callback_data);
+    await cb(options[0].callback_data);
+    await openMenu();
+    await cb(sent.at(-1).reply_markup.inline_keyboard.at(-1)[1].callback_data);
+    await cb(options[2].callback_data);
+    assert.deepEqual(await publicRows(inspirations), []);
+    assert.equal(edits.length, calls);
+  });
+  await test('both versions share one original and one paid slot, even after duplicate callbacks', async () => {
+    const n = edits.length,
+      p = plans.length,
+      d = photos().length;
+    const before = Object.keys(
+      await read('internal/telegram-paid.json'),
+    ).length;
+    const options = await inspirationMenu();
+    const button = options[2].callback_data;
+    const pending = await read('internal/telegram-uploads.json');
+    await Promise.all([cb(button), cb(button)]);
+    await put('internal/telegram-uploads.json', pending);
+    await cb(button);
+    assert.equal(edits.length, n + 2);
+    assert.equal(plans.length, p + 1);
+    assert.equal(photos().length, d + 2);
+    assert.equal(
+      Object.keys(await read('internal/telegram-paid.json')).length,
+      before + 1,
+    );
+    const originals = await publicRows(inspirations);
+    const exact = await publicRows(tryons);
+    const similar = (await publicRows('archive/index.json')).filter(
+      (r) => r.source === 'inspiration_closet',
+    );
+    assert.deepEqual(
+      [originals.length, exact.length, similar.length],
+      [1, 1, 1],
+    );
+    const id = originals[0].inspirationId;
+    assert.ok(id);
+    assert.equal(exact[0].inspirationId, id);
+    assert.equal(exact[0].source, 'inspiration_exact');
+    assert.equal(similar[0].inspirationId, id);
+    assert.deepEqual(similar[0].outfits, [1]);
+    assert.equal((await fetch(new URL(originals[0].image, base))).status, 200);
+    assert.equal((await fetch(new URL(exact[0].image, base))).status, 200);
+    assert.ok(!JSON.stringify(originals).includes('private caption'));
+    const renders = edits
+      .slice(n)
+      .sort((a, b) => a.images.length - b.images.length);
+    assert.equal(renders[0].images.length, 2);
+    assert.ok(renders[0].images[1].image_url.endsWith(originals[0].image));
+    assert.equal(renders[1].images.length, 4);
+    assert.ok(
+      !renders[1].images.some((x) => x.image_url.includes('/inspirations/')),
+    );
+    assert.match(renders[1].prompt, /שרוולים מקופלים/);
+  });
+  await test('exact alone skips styling and archive, similar alone skips try-ons', async () => {
+    const p = plans.length,
+      n = edits.length;
+    const before = await publicRows('archive/index.json');
+    await cb((await inspirationMenu())[0].callback_data);
+    assert.equal(plans.length, p);
+    assert.deepEqual(await publicRows('archive/index.json'), before);
+    const rooms = await publicRows(tryons);
+    assert.equal(rooms.length, 2);
+    await cb((await inspirationMenu())[1].callback_data);
+    assert.equal(plans.length, p + 1);
+    assert.equal(edits.length, n + 2);
+    assert.deepEqual(await publicRows(tryons), rooms);
+    assert.equal(
+      (await publicRows('archive/index.json')).length,
+      before.length + 1,
+    );
+  });
+  await test('partial generation saves the surviving version in either direction', async () => {
+    const n = edits.length;
+    const rooms = await publicRows(tryons);
+    rejectExact = true;
+    await cb((await inspirationMenu())[2].callback_data);
+    rejectExact = false;
+    assert.deepEqual(await publicRows(tryons), rooms);
+    const before = await publicRows('archive/index.json');
+    assert.equal(
+      before[0].inspirationId,
+      (await publicRows(inspirations))[0].inspirationId,
+    );
+    assert.match(sent.at(-1).text, /נכשלה/);
+    noMatch = true;
+    await cb((await inspirationMenu())[2].callback_data);
+    noMatch = false;
+    assert.equal(edits.length, n + 3);
+    assert.deepEqual(await publicRows('archive/index.json'), before);
+    assert.equal((await publicRows(tryons)).length, rooms.length + 1);
+    assert.match(sent.at(-1).text, /לא נמצאה/);
+  });
+  await test('independent 30-photo caps, concurrent updates and no time expiry', async () => {
+    for (const kind of ['originals', 'tryons']) {
+      const root = 'inspirations/' + kind + '/';
+      const rows = Array.from({ length: 30 }, (_, n) => ({
+        inspirationId: 'old' + n,
+        createdAt: '2000-01-01',
+        image: root + n + '.jpg',
+      }));
+      await put(root + 'index.json', rows);
+      for (const n of [0, 28, 29]) await bucket.put(rows[n].image, jpg(n));
+    }
+    const first = await inspirationMenu(),
+      second = await inspirationMenu();
+    await Promise.all([
+      cb(first[0].callback_data),
+      cb(second[1].callback_data),
+    ]);
+    const originals = await publicRows(inspirations);
+    const rooms = await publicRows(tryons);
+    assert.deepEqual([originals.length, rooms.length], [30, 30]);
+    assert.equal(new Set(originals.map((row) => row.image)).size, 30);
+    assert.equal(originals.at(-1).inspirationId, 'old27');
+    assert.equal(rooms.at(-1).inspirationId, 'old28');
+    assert.equal(await bucket.head('inspirations/originals/28.jpg'), null);
+    assert.ok(await bucket.head('inspirations/tryons/28.jpg'));
+    assert.equal(await bucket.head('inspirations/tryons/29.jpg'), null);
+    assert.ok(await bucket.head('inspirations/originals/0.jpg'));
+  });
   await test('closet deletion requires confirmation, cancel preserves image', async () => {
     await update('👕 הארון שלי');
     await cb(sent.at(-1).reply_markup.inline_keyboard[0][0].callback_data);
@@ -365,7 +523,8 @@ try {
     );
   });
   await test('private chat uploads only; no wardrobe token, external link or generation', async () => {
-    const operations = plans.length;
+    const operations = plans.length,
+      previousDownloads = downloads.length;
     await update('📷 הוספת פריט');
     assert.match(sent.at(-1).text, /JPG/);
     assert.ok(!sent.at(-1).reply_markup.inline_keyboard);
@@ -383,14 +542,18 @@ try {
     assert.equal(sent.length, before + 1);
     const prompt = sent.at(-1);
     assert.equal(prompt.reply_parameters.message_id, 51);
-    const choices = prompt.reply_markup.inline_keyboard.flat();
-    assert.equal(choices.length, 8);
+    assert.deepEqual(
+      prompt.reply_markup.inline_keyboard.flat().map((x) => x.text),
+      ['תמונה שלי', 'תמונת השראה', 'ביטול'],
+    );
+    const choices = await openMenu();
+    assert.equal(choices.length, 9);
     assert.ok(choices.every((x) => Buffer.byteLength(x.callback_data) <= 64));
-    assert.equal(downloads.length, 0);
+    assert.equal(downloads.length, previousDownloads);
     await update('', photo);
-    assert.equal(sent.length, before + 1);
+    assert.equal(sent.length, before + 2);
     await cb(choices[0].callback_data, { actor: '123' });
-    assert.equal(downloads.length, 0);
+    assert.equal(downloads.length, previousDownloads);
     const count = (await read('wardrobe/catalog.json')).items.length;
     await Promise.all([
       cb(choices[0].callback_data),
@@ -399,7 +562,7 @@ try {
     await cb(choices[2].callback_data);
     const list = (await read('wardrobe/catalog.json')).items;
     assert.equal(list.length, count + 1);
-    assert.equal(downloads.length, 1);
+    assert.equal(downloads.length, previousDownloads + 1);
     assert.equal(plans.length, operations);
     assert.equal(list.at(-1).category, 'shirts');
     assert.equal(list.at(-1).id, 'shirt-003');
@@ -436,9 +599,9 @@ try {
       documentMime: 'image/jpeg',
       sourceMessage: '52',
     });
-    const options = sent.at(-1).reply_markup.inline_keyboard.flat();
+    const options = await openMenu();
     await update('', { photoId: 'second', sourceMessage: '53' });
-    const second = sent.at(-1).reply_markup.inline_keyboard.flat();
+    const second = await openMenu();
     await cb(second.at(-1).callback_data);
     await cb(second[2].callback_data);
     assert.equal(downloads.length, count);
@@ -456,7 +619,7 @@ try {
     const key = 'wardrobe/catalog.json';
     const before = (await read(key)).items.length;
     await update('', { photoId: 'third', sourceMessage: '58' });
-    const choice = sent.at(-1).reply_markup.inline_keyboard[0][1].callback_data;
+    const choice = (await openMenu())[1].callback_data;
     const pending = await read(ledger);
     const body = new FormData();
     body.set('category', 'sweaters');
@@ -503,7 +666,7 @@ try {
     const count = downloads.length;
     for (const file of ['bad', 'big', 'malformed']) {
       await update('', { photoId: file, sourceMessage: '56' });
-      await cb(sent.at(-1).reply_markup.inline_keyboard[0][0].callback_data);
+      await cb((await openMenu())[0].callback_data);
       assert.match(sent.at(-1).text, /JPG|12MB/);
     }
     assert.equal(downloads.length, count + 1);
@@ -520,10 +683,9 @@ try {
       documentMime: 'image/jpeg',
       sourceMessage: '71',
     });
-    const prompt = sent.at(-1);
-    const add = prompt.reply_markup.inline_keyboard
-      .flat()
-      .find((x) => x.text === 'הוספת לוק').callback_data;
+    const add = (await openMenu()).find(
+      (x) => x.text === 'הוספת לוק',
+    ).callback_data;
     const pending = await read('internal/telegram-uploads.json');
     await cb(add, { actor: '123' });
     assert.deepEqual(await read('archive/index.json'), initial);
@@ -568,10 +730,9 @@ try {
       .toISOString()
       .slice(0, 10);
     await update('', { photoId: 'late', sourceMessage: '72' });
-    const add = sent
-      .at(-1)
-      .reply_markup.inline_keyboard.flat()
-      .find((x) => x.text === 'הוספת לוק').callback_data;
+    const add = (await openMenu()).find(
+      (x) => x.text === 'הוספת לוק',
+    ).callback_data;
     const ledger = 'internal/telegram-uploads.json';
     const pending = await read(ledger);
     pending[add.split(':')[1]].date = date;

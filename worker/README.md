@@ -21,7 +21,13 @@ Open [השראות](https://hagayo.github.io/WARDROBELY/?view=inspirations) to s
 
 Run the optional browser regression with Playwright and Chromium installed in the worker development environment using `node inspirations.test.cjs`. Set CHROMIUM_PATH for a local browser binary. It uses local fixtures for all HTTP requests.
 
-## Telegram deployment (wardrobely-5.5)
+## Telegram inspiration uploads (wardrobely-5.6)
+
+After an upload choose תמונה שלי for the existing free item and personal-look actions, or תמונת השראה to choose a paid generation. The menu warns that the original and results become public. A final action reserves one monthly slot per upload. Exact uses the profile and the reference photo for one image edit. Similar requests one wardrobe plan, validates the IDs and availability, then renders the profile with the chosen items and publishes one archive look. Both runs the two branches concurrently. A failed branch leaves any successful result available. The ordinary three-look command is unchanged.
+
+The two R2 indexes initialize lazily on first use. Each keeps its newest 30 entries, independent of age and of the other index. The Worker removes evicted images after the index write. Like personal uploads, a source JPEG retains its original compression after metadata cleanup. Generated edits use compression 90. Public images must be reachable through the Worker for the model to fetch them. No new credentials, mappings, scheduled jobs or migration are required. Test only with images you intend to publish. Selecting a generation makes paid API calls.
+
+## Telegram deployment (wardrobely-5.6)
 
 Start from the v3 protocol. No Cloudflare schedule or direct Worker webhook registration is required. GitHub Pages hosts only static application code. Do not run the historical importer to populate the live archive.
 
