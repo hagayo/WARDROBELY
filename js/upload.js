@@ -32,6 +32,15 @@
     reset();
     dialog.showModal();
   };
+  if (
+    requested === 'items' &&
+    new URLSearchParams(location.search).get('add') === '1'
+  ) {
+    $('#add').click();
+    const url = new URL(location.href);
+    url.searchParams.delete('add');
+    history.replaceState(null, '', url);
+  }
   $('#cancel').onclick = () => dialog.close();
   dialog.oncancel = (e) => {
     if (busy) e.preventDefault();

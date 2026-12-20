@@ -15,25 +15,28 @@ Use Authorization Bearer with the admin key for management.
 
 Archive visibility changes with one conditional index write. A 409 requires a refresh. Retry identical batches safely. Interrupted writes can leave unreferenced objects. Deletion removes the reference first. Review orphan objects separately. Do not run historical import after intentional deletions.
 
-## Personal data
+## Telegram deployment (wardrobely-5)
 
-POST /api/initialize with the admin credential or issue the first authenticated grant to populate missing R2 objects from the defaults. GET /selections.json and /ratings.json return arrays. GET /preferences.json returns an object. These paths are public. Do not store secrets, private messages or calendar data. The initial documents have no editing endpoints yet.
+Start from the v3 protocol. No Cloudflare schedule or direct Worker webhook registration is required. GitHub Pages hosts only static application code. Do not run the historical importer to populate the live archive.
 
-## Cutover
+1. Open @wardrobely_bot in a private chat and press Start. If Make is inactive, send /start again after step 5.
+2. Generate 32 random bytes for TELEGRAM_MAKE_TOKEN. In Windows CMD with Node installed, run the command below. Paste the same value into Cloudflare and the dedicated Make credential. Keep it out of source, URLs and logs.
 
-Before enabling the new publisher, compare GitHub and R2 archives. Import any intervening GitHub batches from earlier days and avoid switching on a day with a GitHub-only batch until reconciled. Keep the site bridge until verified.
-
-The daily job uses built-in image generation only. The Make on-demand broker Wardrobely-Publish-Grant should take requestId only, POST it as JSON to https://wardrobely-worker.hagayo.workers.dev/api/grants with a fixed restricted HTTP connection and return only batch, expires, token. Never accept a destination URL from the caller. The publisher secret stays in Make. Avoid storing grant tokens in logs.
-
-Telegram should use a stable request ID per update, enforce owner-only access and handle rating and selection separately. A laundry note only excludes items from the current request. Never PATCH availability for this. Additional API generation is for explicit on-demand requests only. Do not run paid tests.
-
-
-Use Node 24 and npm install in worker/. npm test exercises isolated R2. npm run backfill previews missing batches from GitHub main. Before switching, check for concurrent GitHub writes and reconcile catalog changes separately. For a one-time import in Git Bash run:
-
-```bash
-read -rs -p 'Admin key: ' WARDROBE_ADMIN_TOKEN
-WARDROBE_ADMIN_TOKEN="$WARDROBE_ADMIN_TOKEN" node backfill.mjs --apply
-unset WARDROBE_ADMIN_TOKEN
+```cmd
+node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('hex'))" | clip
 ```
 
-The importer checks labels and SHA-256 on readback. Recheck the archive before switching the website and scheduler. Keep GitHub history intact. Test authorization delivery from a real scheduled run before cutover.
+3. Preserve the bucket and both existing secrets. Set TELEGRAM_BOT_TOKEN to the BotFather token, TELEGRAM_CHAT_ID to the owner's numeric private chat ID, and TELEGRAM_MAKE_TOKEN to the new secret without a prefix. Set OPENAI_API_KEY only to enable paid look requests.
+4. Replace the Worker module with src/index.js, deploy and inspect /health. Check version, ready status, adminConfigured, publisherConfigured, makeConfigured, telegramConfigured and optionally onDemandConfigured. These flags check configuration locally and do not exercise external services.
+5. In WARDROBELY-TELEGRAM-AGENT, keep Telegram Watch Updates as the only trigger. Configure the HTTP module with its own API key connection. Header name Authorization, value Bearer followed by a space and TELEGRAM_MAKE_TOKEN. Restrict the allowed origin to https://wardrobely-worker.hagayo.workers.dev with no path. Keep redirects off, POST /api/telegram, URL encoded body and 300 second timeout. Save and activate. Never put the secret in a mapped field or reuse the publication credential.
+6. Send /start and היום. Rate a photo and choose an outfit. Refresh the website to see the selection. A Telegram message beginning with לוק: and non-empty instructions starts a paid request. Do not use it as a connectivity test.
+
+## Data and recovery
+
+- The Worker sends one photo per look immediately after an archive commit. A fresh POST /api/looks includes the X-Telegram-Delivery response header. The body and grant contract remain unchanged. Replays and historical imports do not push. After a partial delivery, use היום to retrieve all of today's published batches without generating images again.
+- Watch Updates forwards only mapped fields. The Worker checks the dedicated bearer secret, private chat, sender, and callback bot. Keep the Make webhook URL private. Never forward arbitrary untrusted requests to it.
+- R2 stores ratings by outfit and the latest selection per Israel date. As in v3, profile, catalog, images, ratings, preferences and selections have public read routes. Store no secrets there. Website-only choices remain local previews. Durable choices for retention must be made in Telegram.
+- The add-item button opens the existing browser uploader. It uses the local mask model and requires the wardrobe admin key. Do not send the admin key or garment photo as chat messages. Remove an item through the closet, review its photo and confirm deletion.
+- Paid requests use the wardrobe, profile, preferences, recent ratings and choices, and the weather or event details provided in the request. No calendar credentials are shared with the Worker. One request can make one style call and three image edits. Images are stored at the generated 1024 by 1536 resolution, JPEG compression parameter 90. The monthly cap counts up to ten reserved requests, including failures. Replaying the same Telegram update cannot cause a second paid attempt. If Make times out, check the archive before issuing a new request. Cloudflare CPU limits still apply.
+- Each successful current publication prunes alternatives older than three calendar months, keeping the chosen outfit until eighteen months. The index is updated before deletion. Ratings and preferences are retained. Check Worker logs for incomplete cleanup, and inspect unreferenced objects separately.
+- Run npm install and npm test in worker with Node 24. Tests use local R2 and outbound mocks. The simulated failure intentionally logs unsent photos. They do not verify live credentials, production timing or image quality.

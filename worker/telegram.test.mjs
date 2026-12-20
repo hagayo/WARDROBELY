@@ -1,0 +1,317 @@
+import { Miniflare, Response } from 'miniflare';
+import assert from 'node:assert/strict';
+import { randomUUID } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import test from 'node:test';
+const admin = randomUUID(),
+  publisher = randomUUID(),
+  bridge = randomUUID(),
+  owner = '54321',
+  bot = '99999';
+const jpg = (i) => Buffer.from([255, 216, 255, 0, 0, 0, 0, 0, 0, i, 255, 217]);
+const iso = new Intl.DateTimeFormat('sv-SE', {
+  timeZone: 'Asia/Jerusalem',
+}).format(new Date());
+const callbacks = [],
+  sent = [],
+  edits = [],
+  plans = [];
+let broken = false,
+  invalid = false,
+  serial = 100;
+const worker = new Miniflare({
+  modules: true,
+  scriptPath: fileURLToPath(new URL('./src/index.js', import.meta.url)),
+  compatibilityDate: '2026-06-01',
+  bindings: {
+    WARDROBE_ADMIN_TOKEN: admin,
+    LOOK_PUBLISH_TOKEN: publisher,
+    TELEGRAM_BOT_TOKEN: bot + ':' + randomUUID(),
+    TELEGRAM_CHAT_ID: owner,
+    TELEGRAM_MAKE_TOKEN: bridge,
+    OPENAI_API_KEY: randomUUID(),
+  },
+  r2Buckets: ['WARDROBE_BUCKET'],
+  outboundService: async (request) => {
+    const { hostname, pathname } = new URL(request.url);
+    if (hostname === 'api.telegram.org') {
+      const method = pathname.split('/').at(-1);
+      if (method === 'sendPhoto') {
+        if (broken) return Response.json({ ok: false }, { status: 500 });
+        const form = await request.formData();
+        const photo = form.get('photo');
+        sent.push({
+          method,
+          markup: JSON.parse(form.get('reply_markup')),
+          bytes: Buffer.from(await photo.arrayBuffer()),
+          chat: form.get('chat_id'),
+          archive: await read('archive/index.json'),
+        });
+      } else {
+        const data = await request.json();
+        if (method === 'answerCallbackQuery') callbacks.push(data);
+        else sent.push({ method, ...data });
+      }
+      return Response.json({ ok: true, result: true });
+    }
+    if (hostname === 'api.openai.com') {
+      const data = await request.json();
+      if (pathname === '/v1/responses') {
+        plans.push(data);
+        const plan = {
+          excluded: ['pants-4'],
+          looks: [1, 2, 3].map((n) => ({
+            items: ['shirt-1', 'pants-' + (invalid ? 4 : n), 'shoes-1'],
+            label: 'תיאור ' + n,
+          })),
+        };
+        return Response.json({
+          output: [
+            {
+              type: 'message',
+              content: [{ type: 'output_text', text: JSON.stringify(plan) }],
+            },
+          ],
+        });
+      }
+      if (pathname === '/v1/images/edits') {
+        edits.push(data);
+        return Response.json({
+          data: [{ b64_json: jpg(edits.length).toString('base64') }],
+        });
+      }
+    }
+    throw Error('Unexpected network call');
+  },
+});
+const bucket = await worker.getR2Bucket('WARDROBE_BUCKET');
+const read = async (key) => (await bucket.get(key)).json();
+const put = (key, v) => bucket.put(key, JSON.stringify(v));
+const base = await worker.ready;
+async function post(path, body, token = bridge, status = 200) {
+  const r = await fetch(new URL(path, base), {
+    method: 'POST',
+    headers: { Authorization: 'Bearer ' + token },
+    body,
+  });
+  const data = await r.json();
+  assert.equal(r.status, status, JSON.stringify(data));
+  return data;
+}
+const update = (text, fields = {}, token, status) =>
+  post(
+    'api/telegram',
+    new URLSearchParams({
+      text,
+      update: String(++serial),
+      type: 'private',
+      user: owner,
+      chat: owner,
+      ...fields,
+    }),
+    token,
+    status,
+  );
+const cb = (data, fields = {}) =>
+  update('', {
+    callback: String(serial),
+    kind: 'private',
+    actor: owner,
+    destination: owner,
+    bot,
+    messageId: '1',
+    data,
+    ...fields,
+  });
+const grant = () =>
+  post(
+    'api/grants',
+    JSON.stringify({ requestId: randomUUID() }),
+    publisher,
+    201,
+  );
+function form(batch) {
+  const data = new FormData();
+  data.append('batch', batch);
+  for (let n = 1; n <= 3; n++) {
+    data.append('label', 'לוק ' + n);
+    data.append(
+      'image',
+      new Blob([jpg(n)], { type: 'image/jpeg' }),
+      'outfit.jpg',
+    );
+  }
+  return data;
+}
+const items = [
+  'shirt-1',
+  'pants-1',
+  'pants-2',
+  'pants-3',
+  'pants-4',
+  'shoes-1',
+  'shirt-2',
+].map((id) => {
+  const category = id.startsWith('shirt') ? 'shirts' : id.split('-')[0];
+  return {
+    id,
+    category,
+    available: id !== 'shirt-2',
+    description: id,
+    image: 'wardrobe/' + category + '/' + id + '.jpg',
+  };
+});
+const photos = () => sent.filter((x) => x.method === 'sendPhoto');
+try {
+  await put('archive/index.json', []);
+  await put('wardrobe/catalog.json', { items });
+  await bucket.put('profile/full-body.jpg', jpg(0));
+  for (const item of items) await bucket.put(item.image, jpg(1));
+  await test('private owner only, separate secrets, no result for wrong sender', async () => {
+    for (const key of [admin, publisher, 'invalid'])
+      await update('היום', {}, key, 401);
+    await update('לוק: test', { type: 'group' });
+    await update('היום', { user: '123' });
+    await cb('p:1', { bot: '444' });
+    assert.equal(sent.length + callbacks.length + plans.length, 0);
+    await update('היום');
+    assert.match(sent.pop().text, /עדיין/);
+    await update('/start');
+    assert.equal(sent.pop().reply_markup.keyboard.flat().length, 4);
+    await update('✨ לוק חדש');
+    assert.equal(plans.length, 0);
+  });
+  const a = await grant(),
+    b = await grant();
+  await test('commit before delivery, no duplicate on replay or error', async () => {
+    await post('api/looks', form(b.batch), a.token, 403);
+    assert.equal(photos().length, 0);
+    await post('api/looks', form(a.batch), a.token, 201);
+    await post('api/looks', form(a.batch), a.token);
+    assert.equal(photos().length, 3);
+    for (const [i, photo] of photos().entries()) {
+      assert.equal(photo.archive[0].batch, a.batch);
+      assert.equal(photo.chat, owner);
+      assert.deepEqual(photo.bytes, jpg(i + 1));
+      assert.equal(photo.markup.inline_keyboard[0].length, 6);
+    }
+    broken = true;
+    await post('api/looks', form(b.batch), b.token, 201);
+    broken = false;
+    assert.equal((await read('archive/index.json')).length, 2);
+    await update('היום');
+    assert.equal(photos().length, 9);
+  });
+  await test('no publication or Telegram on invalid photos or a reservation conflict', async () => {
+    const t = await grant(),
+      size = photos().length;
+    const f = form(t.batch);
+    f.delete('image');
+    await post('api/looks', f, t.token, 400);
+    await bucket.put('internal/' + t.batch + '.json', 'occupied');
+    await post('api/looks', form(t.batch), t.token, 409);
+    assert.equal(photos().length, size);
+    assert.ok(
+      !(await read('archive/index.json')).some((x) => x.batch === t.batch),
+    );
+  });
+  await test('rating upsert, choice changes across batches, forged ID rejected', async () => {
+    const keys = photos()[0].markup.inline_keyboard[0];
+    for (const i of [0, 4, 5]) await cb(keys[i].callback_data);
+    await cb('s:' + b.batch + ':2');
+    await cb('s:2000-01-01-01:2');
+    assert.equal((await read('ratings.json')).length, 1);
+    assert.equal((await read('ratings.json'))[0].rating, 5);
+    const choices = await read('selections.json');
+    assert.equal(choices.length, 1);
+    assert.equal(choices[0].batch, b.batch);
+    assert.equal(choices[0].outfit, 2);
+  });
+  await test('API at most once per update, laundry scoped, current publish pipeline', async () => {
+    const start = photos().length;
+    await Promise.all(
+      [1, 2].map(() => update('לוק: מכנסיים בכביסה', { update: '999999' })),
+    );
+    assert.equal(plans.length, 1);
+    assert.equal(edits.length, 3);
+    assert.equal(photos().length, start + 3);
+    for (const edit of edits) {
+      assert.equal(edit.output_compression, 90);
+      assert.equal(edit.output_format, 'jpeg');
+      assert.equal(edit.images.length, 4);
+      assert.ok(edit.images.every((x) => !x.image_url.includes('pants-4')));
+    }
+    assert.deepEqual((await read('wardrobe/catalog.json')).items, items);
+    assert.ok(
+      !JSON.stringify(await read('archive/index.json')).includes('בכביסה'),
+    );
+    invalid = true;
+    await update('לוק: בקשה', {}, bridge, 502);
+    assert.equal(edits.length, 3);
+    invalid = false;
+    for (let i = 0; i < 9; i++) await update('לוק: מסיבה');
+    assert.equal(plans.length, 10);
+    assert.equal(edits.length, 27);
+    assert.match(sent.at(-1).text, /מכסה/);
+  });
+  await test('add item link opens existing Pages upload', async () => {
+    await update('📷 הוספת פריט');
+    assert.equal(
+      sent.at(-1).reply_markup.inline_keyboard[0][0].url,
+      'https://hagayo.github.io/WARDROBELY/?view=items&add=1',
+    );
+  });
+  await test('closet deletion requires confirmation, cancel preserves image', async () => {
+    await update('👕 הארון שלי');
+    await cb(sent.at(-1).reply_markup.inline_keyboard[0][0].callback_data);
+    await cb('remove:shirt-1');
+    await cb('cancel:shirt-1');
+    assert.ok(await bucket.head(items[0].image));
+    await cb('remove:shirt-1');
+    await cb('yes:shirt-1');
+    assert.equal(await bucket.head(items[0].image), null);
+    assert.equal(
+      (await read('wardrobe/catalog.json')).items.length,
+      items.length - 1,
+    );
+  });
+  await test('old alternatives removed, chosen kept 18 months, ratings and preferences intact', async () => {
+    const oldDate = (months) => {
+      const d = new Date(iso);
+      d.setUTCDate(1);
+      d.setUTCMonth(d.getUTCMonth() - months);
+      return d.toISOString().slice(0, 10);
+    };
+    const rows = [4, 19].map((m) => ({
+      date: oldDate(m),
+      batch: oldDate(m) + '-01',
+      outfits: [1, 2, 3],
+      format: 'jpg',
+      labels: ['one', 'two', 'three'],
+    }));
+    const key = (r, n) => 'archive/' + r.batch + '/outfit-' + n + '.jpg';
+    for (const row of rows)
+      for (const n of row.outfits) await bucket.put(key(row, n), jpg(n));
+    await put('archive/index.json', rows);
+    await put(
+      'selections.json',
+      rows.map(({ batch, date }) => ({ date, batch, outfit: 2 })),
+    );
+    const ratings = await read('ratings.json');
+    await put('preferences.json', { color: 'blue' });
+    const ticket = await grant();
+    await post('api/looks', form(ticket.batch), ticket.token, 201);
+    const index = await read('archive/index.json');
+    assert.equal(index.length, 2);
+    assert.deepEqual(index[1].outfits, [2]);
+    assert.deepEqual(index[1].labels, ['two']);
+    assert.ok(await bucket.head(key(rows[0], 2)));
+    assert.equal(await bucket.head(key(rows[0], 1)), null);
+    assert.equal(await bucket.head(key(rows[1], 2)), null);
+    assert.equal((await read('selections.json')).length, 1);
+    assert.deepEqual(await read('ratings.json'), ratings);
+    assert.deepEqual(await read('preferences.json'), { color: 'blue' });
+  });
+} finally {
+  await worker.dispose();
+}

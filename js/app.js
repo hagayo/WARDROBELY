@@ -149,7 +149,7 @@ function indexLooks(batches) {
       if (Number.isInteger(id))
         groups.get(date).push({
           date,
-          base: entry.local ? new URL('.', document.baseURI).href : mediaRoot,
+          base: mediaRoot,
           batch,
           format,
           id,
@@ -213,35 +213,29 @@ async function readJson(url) {
   return response.json();
 }
 
-// Temporary bridge while the daily job still publishes PNGs to Pages.
-async function readArchive(path) {
-  const [remote, local] = await Promise.allSettled([
-    readJson(mediaRoot + path),
-    readJson(path),
-  ]);
-  const hasRemote = Array.isArray(remote.value);
-  if (!hasRemote && !Array.isArray(local.value))
-    throw Error('Archive unavailable');
-  const rows = (hasRemote ? remote.value : []).map((row) => ({
-    ...row,
-    local: false,
-  }));
-  const known = new Set(rows.map((row) => row.batch));
-  for (const row of Array.isArray(local.value) ? local.value : []) {
-    if (hasRemote && row.batch <= '2026-12-19-01') continue;
-    if (!known.has(row.batch)) rows.push({ ...row, local: true });
+// A recorded choice from Telegram takes precedence on the next page load.
+// The existing local picker remains a preview and never gets admin rights.
+async function loadChoice() {
+  const before = chosen;
+  try {
+    const records = await readJson(mediaRoot + 'selections.json');
+    const row = records.find((x) => x.date === today);
+    if (!row || chosen !== before) return;
+    selectLook(
+      row.batch === today + '-01'
+        ? String(row.outfit)
+        : row.batch + '/' + row.outfit,
+    );
+  } catch {
+    /* the gallery stays available when selections cannot be read */
   }
-  return rows;
 }
 
 async function loadSource(source) {
   source.failed = false;
   if (source === sourceForPage()) display();
   try {
-    const data =
-      source === sources.looks
-        ? await readArchive(source.path)
-        : await readJson(mediaRoot + source.path);
+    const data = await readJson(mediaRoot + source.path);
     source.data = source.parse(data);
     if (source === sources.looks) {
       for (const date of source.data.keys())
@@ -285,6 +279,7 @@ dates.onchange = () => render(sources.looks.data);
 for (const tab of tabs) tab.onclick = () => switchView(tab);
 switchView(tabs.find((tab) => tab.dataset.page === requested) || tabs[0]);
 Object.values(sources).forEach(loadSource);
+loadChoice();
 
 function registerItem(catalog) {
   sources.items.data = catalog;
