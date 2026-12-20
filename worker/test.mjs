@@ -72,20 +72,49 @@ try {
   }
   await call('api/looks', 401, 'POST', null);
   await call('api/looks', 401, 'POST', publisher);
-  const { token } = await call(
+  await call('api/initialize', 401, 'POST', publisher);
+  await call('api/initialize', 200, 'POST', owner);
+  for (const name of ['selections', 'ratings', 'preferences']) {
+    assert.deepEqual(
+      await call(name + '.json', 200),
+      JSON.parse(
+        readFileSync(new URL('./defaults/' + name + '.json', import.meta.url)),
+      ),
+    );
+  }
+  await bucket.put('ratings.json', '[5]');
+  await call('api/initialize', 200, 'POST', owner);
+  assert.deepEqual(await call('ratings.json', 200), [5]);
+  const { token, batch: assigned } = await call(
     'api/grants',
     201,
     'POST',
     publisher,
-    JSON.stringify({ batch }),
+    JSON.stringify({ requestId: 'daily-job-1' }),
   );
   await call(
     'api/grants',
-    403,
+    400,
     'POST',
     publisher,
     JSON.stringify({ batch: '2000-01-01-01' }),
   );
+  assert.equal(assigned, batch);
+  const grant = (requestId) =>
+    call('api/grants', 201, 'POST', publisher, JSON.stringify({ requestId }));
+  const concurrent = await Promise.all(
+    ['telegram-123', 'telegram-124', 'telegram-123', 'daily-job-1'].map(grant),
+  );
+  assert.equal(concurrent[0].batch, concurrent[2].batch);
+  assert.equal(concurrent[3].batch, batch);
+  assert.deepEqual(
+    concurrent
+      .slice(0, 2)
+      .map((x) => x.batch)
+      .sort(),
+    [date + '-02', date + '-03'],
+  );
+  await call('api/looks', 403, 'POST', owner, look);
   await call('api/looks', 401, 'POST', token + 'x');
   look.set('batch', date + '-02');
   await call('api/looks', 403, 'POST', token, look);

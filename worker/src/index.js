@@ -160,12 +160,73 @@ async function signTicket(payload, secret) {
     payload + '.' + btoa(String.fromCharCode(...new Uint8Array(signature)))
   );
 }
-async function issueTicket(request, env, admin) {
-  const { batch } = await request.json();
-  const date = validateBatch(batch);
-  requireValid(admin || date === localDate(), 403);
+const initialDocuments = {
+  'selections.json': [],
+  'ratings.json': [],
+  'preferences.json': {},
+};
+async function ensureDocuments(bucket) {
+  await Promise.all(
+    Object.entries(initialDocuments).map(async ([key, value]) => {
+      if (!(await bucket.head(key)))
+        await bucket.put(key, JSON.stringify(value), {
+          onlyIf: { etagDoesNotMatch: '*' },
+          httpMetadata: { contentType: 'application/json' },
+        });
+    }),
+  );
+}
+
+// One conditional write per allocation. Reissuing a grant for the same
+// request on the same Israel date reuses its number, including after a timeout.
+async function allocateBatch(bucket, date, requestId) {
+  requireValid(
+    typeof requestId === 'string' && /^[a-zA-Z0-9:_-]{8,100}$/.test(requestId),
+  );
+  const fingerprint = await digest(new TextEncoder().encode(requestId));
+  const key = 'internal/sequence/' + date + '.json';
+  const prefix = date + '-';
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const previous = await bucket.get(key);
+    const ledger = previous ? await previous.json() : { last: 0, requests: {} };
+    if (ledger.requests[fingerprint]) return ledger.requests[fingerprint];
+    const archive = (await readState(bucket, archiveKey)).value;
+    for (const entry of archive) {
+      if (entry.batch.startsWith(prefix))
+        ledger.last = Math.max(ledger.last, Number(entry.batch.slice(-2)));
+    }
+    let batch;
+    do {
+      requireValid(++ledger.last <= 99, 409, 'Daily batch limit reached');
+      batch = prefix + String(ledger.last).padStart(2, '0');
+    } while (await bucket.head('internal/' + batch + '.json'));
+    ledger.requests[fingerprint] = batch;
+    if (
+      await bucket.put(key, JSON.stringify(ledger), {
+        onlyIf: previous
+          ? { etagMatches: previous.etag }
+          : { etagDoesNotMatch: '*' },
+      })
+    )
+      return batch;
+  }
+  throw json({ error: 'Allocation busy. Retry with the same requestId.' }, 409);
+}
+async function issueTicket(request, env) {
+  const body = await request.json();
+  requireValid(
+    body &&
+      Object.keys(body).length === 1 &&
+      typeof body.requestId === 'string',
+  );
   const secret = env.LOOK_PUBLISH_TOKEN;
   requireValid(secret?.length >= 32, 503, 'Publisher disabled');
+  await ensureDocuments(env.WARDROBE_BUCKET);
+  const batch = await allocateBatch(
+    env.WARDROBE_BUCKET,
+    localDate(),
+    body.requestId,
+  );
   const expires = Date.now() + 600000;
   return json(
     { batch, expires, token: await signTicket(batch + '.' + expires, secret) },
@@ -193,9 +254,15 @@ async function permittedBatch(auth, secret) {
 }
 async function publish(request, bucket, allowedBatch) {
   const form = await request.formData();
-  const batch = form.get('batch'),
-    date = validateBatch(batch);
-  requireValid(allowedBatch === null || allowedBatch === batch, 403);
+  const batch = allowedBatch ?? form.get('batch');
+  const date = validateBatch(batch);
+  // Explicit admin numbers are reserved for historical imports.
+  requireValid(
+    allowedBatch
+      ? !form.has('batch') || form.get('batch') === batch
+      : date < localDate(),
+    403,
+  );
   const labels = form.getAll('label'),
     files = form.getAll('image');
   requireValid(
@@ -281,7 +348,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-2',
+        version: 'wardrobely-3',
         adminConfigured:
           (env.WARDROBE_ADMIN_TOKEN?.length ?? 0) >= 32 &&
           env.WARDROBE_ADMIN_TOKEN !== env.LOOK_PUBLISH_TOKEN,
@@ -292,6 +359,8 @@ async function readPublic(bucket, key, env) {
       ready ? 200 : 503,
     );
   }
+  if (Object.hasOwn(initialDocuments, key))
+    return json((await readState(bucket, key)).value);
   if (key === 'today.json')
     return json((await readState(bucket, archiveKey)).value[0] ?? null);
   if (key.startsWith('archive/') && key !== archiveKey) {
@@ -346,6 +415,11 @@ async function route(request, env) {
       ? await permittedBatch(auth, env.LOOK_PUBLISH_TOKEN)
       : null;
   requireValid(admin || publisher || ticket, 401, 'Unauthorized');
+  if (method === 'POST' && key === 'api/initialize') {
+    requireValid(admin, 403);
+    await ensureDocuments(bucket);
+    return json({ ready: Object.keys(initialDocuments) });
+  }
   if (method === 'POST' || method === 'PATCH') {
     const size = Number(request.headers.get('Content-Length'));
     requireValid(
@@ -357,7 +431,7 @@ async function route(request, env) {
       413,
     );
   }
-  if (granting) return issueTicket(request, env, admin);
+  if (granting) return issueTicket(request, env);
   if (publishing) return publish(request, bucket, ticket);
   if (method === 'POST' && key === 'api/items')
     return itemAction(request, bucket);
