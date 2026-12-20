@@ -60,6 +60,24 @@ try {
   );
   await call(path, 200, 'DELETE', owner);
   await call(item.catalog.items[0].image, 404);
+  // All acknowledged uploads must survive other simultaneous catalog writes.
+  const parallel = await Promise.all(
+    ['shirts', 'shorts', 'shoes'].map((category) => {
+      const body = new FormData();
+      body.set('category', category);
+      body.set('image', photo(1), 'item.jpg');
+      return call('api/items', 201, 'POST', owner, body);
+    }),
+  );
+  const stored = (await call('wardrobe/catalog.json', 200)).items;
+  assert.equal(stored.length, 3);
+  assert.equal(new Set(stored.map((row) => row.id)).size, 3);
+  for (const res of parallel) {
+    const row = stored.find((x) => x.id === res.id);
+    assert.ok(row);
+    await call(row.image, 200);
+  }
+  assert.ok(stored.some((row) => row.category === 'pants' && row.shorts));
   const date = new Intl.DateTimeFormat('sv-SE', {
     timeZone: 'Asia/Jerusalem',
   }).format(new Date());

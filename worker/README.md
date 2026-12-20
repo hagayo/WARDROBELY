@@ -15,7 +15,7 @@ Use Authorization Bearer with the admin key for management.
 
 Archive visibility changes with one conditional index write. A 409 requires a refresh. Retry identical batches safely. Interrupted writes can leave unreferenced objects. Deletion removes the reference first. Review orphan objects separately. Do not run historical import after intentional deletions.
 
-## Telegram deployment (wardrobely-5)
+## Telegram deployment (wardrobely-5.1)
 
 Start from the v3 protocol. No Cloudflare schedule or direct Worker webhook registration is required. GitHub Pages hosts only static application code. Do not run the historical importer to populate the live archive.
 
@@ -37,6 +37,6 @@ node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('h
 - Watch Updates forwards only mapped fields. The Worker checks the dedicated bearer secret, private chat, sender, and callback bot. Keep the Make webhook URL private. Never forward arbitrary untrusted requests to it.
 - R2 stores ratings by outfit and the latest selection per Israel date. As in v3, profile, catalog, images, ratings, preferences and selections have public read routes. Store no secrets there. Website-only choices remain local previews. Durable choices for retention must be made in Telegram.
 - The add-item button opens the existing browser uploader. It uses the local mask model and requires the wardrobe admin key. Do not send the admin key or garment photo as chat messages. Remove an item through the closet, review its photo and confirm deletion.
-- Paid requests use the wardrobe, profile, preferences, recent ratings and choices, and the weather or event details provided in the request. No calendar credentials are shared with the Worker. One request can make one style call and three image edits. Images are stored at the generated 1024 by 1536 resolution, JPEG compression parameter 90. The monthly cap counts up to ten reserved requests, including failures. Replaying the same Telegram update cannot cause a second paid attempt. If Make times out, check the archive before issuing a new request. Cloudflare CPU limits still apply.
+- Paid requests use the wardrobe, profile, preferences, recent ratings and choices, and the weather or event details provided in the request. No calendar credentials are shared with the Worker. One request can make one style call and three image edits. Images are stored at the generated 1024 by 1536 resolution, JPEG compression parameter 90. The monthly cap counts up to 30 reserved requests per Israel calendar month, including failed attempts. Daily publications do not count. The limit is reported as monthlyRequestLimit in /health. Replaying the same Telegram update cannot cause a second paid attempt. If Make times out, check the archive before issuing a new request. Cloudflare CPU limits still apply.
 - Each successful current publication prunes alternatives older than three calendar months, keeping the chosen outfit until eighteen months. The index is updated before deletion. Ratings and preferences are retained. Check Worker logs for incomplete cleanup, and inspect unreferenced objects separately.
 - Run npm install and npm test in worker with Node 24. Tests use local R2 and outbound mocks. The simulated failure intentionally logs unsent photos. They do not verify live credentials, production timing or image quality.

@@ -16,7 +16,9 @@
   function reset() {
     revision++;
     worker?.terminate();
+    if (source?.close) source.close();
     source = mask = null;
+    canvas.width = canvas.height = 0;
     token.value = '';
     token.disabled =
       save.disabled =
@@ -65,6 +67,26 @@
     ctx.globalCompositeOperation = 'source-over';
   }
   slider.oninput = draw;
+  async function decodePhoto(photo) {
+    if (typeof createImageBitmap === 'function') {
+      try {
+        return await createImageBitmap(photo);
+      } catch {
+        /* try the browser image decoder */
+      }
+    }
+    const url = URL.createObjectURL(photo);
+    try {
+      const decoded = new Image();
+      decoded.src = url;
+      await decoded.decode();
+      return decoded;
+    } catch {
+      throw Error('decode');
+    } finally {
+      URL.revokeObjectURL(url);
+    }
+  }
   file.onchange = async () => {
     reset();
     const id = revision,
@@ -73,37 +95,28 @@
     notice.textContent = 'מנקה את הרקע…';
     try {
       if (photo.size > 30 * 1024 * 1024) throw Error('size');
-      const bitmap = await createImageBitmap(photo);
+      const bitmap = await decodePhoto(photo);
       if (id !== revision) {
-        bitmap.close();
+        bitmap.close?.();
         return;
       }
       if (bitmap.width * bitmap.height > 32000000) {
-        bitmap.close();
+        bitmap.close?.();
         throw Error('resolution');
       }
-      const ratio = 1;
-      source = document.createElement('canvas');
-      source.width = canvas.width = Math.max(
-        1,
-        Math.round(bitmap.width * ratio),
-      );
-      source.height = canvas.height = Math.max(
-        1,
-        Math.round(bitmap.height * ratio),
-      );
-      const ctx = source.getContext('2d');
-      ctx.fillStyle = 'white';
-      ctx.fillRect(0, 0, source.width, source.height);
-      ctx.drawImage(bitmap, 0, 0, source.width, source.height);
-      bitmap.close();
+      // Keep the decoded original as the only full-size source on mobile.
+      source = bitmap;
+      canvas.width = bitmap.width;
+      canvas.height = bitmap.height;
       const input = document.createElement('canvas');
       input.width = input.height = 320;
       const c = input.getContext('2d');
+      c.fillStyle = 'white';
+      c.fillRect(0, 0, 320, 320);
       c.drawImage(source, 0, 0, 320, 320);
       const result = await new Promise((resolve, reject) => {
         worker = new Worker('js/mask.js?v=1');
-        worker.onerror = reject;
+        worker.onerror = () => reject(Error('worker'));
         worker.onmessage = (e) =>
           e.data ? resolve(e.data) : reject(Error('mask'));
         worker.postMessage(c.getImageData(0, 0, 320, 320).data);
@@ -111,7 +124,7 @@
       if (id !== revision) return;
       worker.terminate();
       mask = result;
-      if (!mask.some((n) => n > 0.5)) throw Error('mask');
+      if (!mask.some((n) => n > 0.5)) throw Error('no-item');
       draw();
       notice.textContent = '';
       token.disabled =
@@ -121,28 +134,38 @@
         $('#auth').hidden =
           false;
     } catch (e) {
-      if (id === revision)
-        notice.textContent =
-          e.message === 'resolution'
-            ? 'התמונה גדולה מ־32 מגה פיקסל'
-            : e.message === 'size'
-              ? 'יש לבחור תמונה עד 30MB'
-              : 'ניקוי הרקע נכשל. נסה שוב עם תמונת JPG או PNG ברורה.';
+      if (id !== revision) return;
+      reset();
+      file.value = '';
+      const failures = {
+        resolution: 'התמונה גדולה מ־32 מגה פיקסל',
+        size: 'יש לבחור תמונה עד 30MB',
+        decode: 'הדפדפן לא הצליח לפתוח את התמונה. נסה קובץ JPG או PNG.',
+        'no-item': 'לא זוהה פריט בתמונה. נסה תמונה ברורה על רקע אחיד.',
+        worker:
+          'הדפדפן לא הצליח להפעיל את ניקוי הרקע. נסה לפתוח את האתר בדפדפן חיצוני.',
+        mask: 'הפעלת מודל ניקוי הרקע נכשלה. בדוק את החיבור ונסה שוב בדפדפן חיצוני.',
+      };
+      notice.textContent =
+        failures[e.message] ||
+        'ניקוי הרקע נכשל. נסה תמונה קטנה יותר בדפדפן חיצוני.';
     }
   };
   form.onsubmit = async (e) => {
     e.preventDefault();
     if (busy || !mask) return;
     busy = true;
-    const key = token.value.trim();
+    const key = token.value.trim().replace(/^Bearer\s+/i, '');
     token.value = '';
     for (const el of form.elements) el.disabled = true;
     notice.textContent = 'שומר בארון…';
     try {
+      if (key.length < 32 || /[^\x20-\x7e]/.test(key)) throw Error('401');
       const image = await new Promise((resolve) =>
         canvas.toBlob(resolve, 'image/jpeg', 0.9),
       );
-      if (image?.type !== 'image/jpeg') throw Error('jpeg');
+      if (!image) throw Error('memory');
+      if (image.type !== 'image/jpeg') throw Error('jpeg');
       if (image.size > 12 * 1024 * 1024) throw Error('413');
       const data = new FormData();
       data.set('category', category.value);
@@ -162,13 +185,20 @@
         .querySelector('#items a[data-item="' + path + '"]')
         ?.scrollIntoView({ block: 'center' });
     } catch (err) {
-      notice.textContent = ['401', '403', '404'].includes(err.message)
-        ? 'בדוק את מפתח ניהול הארון.'
-        : err.message === '413'
-          ? 'התמונה לאחר הניקוי גדולה מ־12MB'
-          : err.message === 'jpeg'
-            ? 'הדפדפן אינו תומך בשמירת JPG.'
-            : 'השמירה לא אומתה. רענן ובדוק את הארון לפני ניסיון נוסף.';
+      const failures = {
+        401: 'מפתח הניהול לא התקבל. הזן את הערך של WARDROBE_ADMIN_TOKEN.',
+        403: 'אין הרשאה להעלות פריט (403). בדוק את מפתח הניהול.',
+        409: 'הארון עודכן במקביל. נסה לשמור שוב.',
+        413: 'התמונה לאחר הניקוי גדולה מ־12MB.',
+        415: 'השרת לא קיבל תמונת JPG תקינה. נסה לבחור את הקובץ מחדש.',
+        503: 'האחסון אינו זמין כרגע. בדוק את הארון לפני ניסיון נוסף.',
+        memory: 'אין די זיכרון ליצירת הקובץ. נסה תמונה קטנה יותר.',
+        jpeg: 'הדפדפן אינו תומך בשמירת JPG.',
+      };
+      const code = /^\d{3}$/.test(err.message) ? ' (' + err.message + ')' : '';
+      notice.textContent =
+        failures[err.message] ||
+        'השמירה לא אומתה' + code + '. רענן ובדוק את הארון לפני ניסיון נוסף.';
     } finally {
       busy = false;
       for (const el of form.elements) el.disabled = false;

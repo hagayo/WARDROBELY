@@ -66,7 +66,7 @@ async function jpeg(file) {
   );
   return { data, hash: await digest(data) };
 }
-async function createImage(bucket, key, image) {
+async function createImage(bucket, key, image, allowReplay = true) {
   const saved = await bucket.put(key, image.data, {
     onlyIf: { etagDoesNotMatch: '*' },
     customMetadata: { sha256: image.hash },
@@ -74,14 +74,13 @@ async function createImage(bucket, key, image) {
   });
   if (!saved)
     requireValid(
-      (await bucket.head(key))?.customMetadata?.sha256 === image.hash,
+      allowReplay &&
+        (await bucket.head(key))?.customMetadata?.sha256 === image.hash,
       409,
       'Image conflict',
     );
 }
 async function itemAction(request, bucket, id) {
-  const state = await readState(bucket, catalogKey);
-  const { items } = state.value;
   if (!id) {
     const form = await request.formData();
     const kind = form.get('category'),
@@ -93,18 +92,34 @@ async function itemAction(request, bucket, id) {
     const prefix = categories.get(category);
     const itemId = prefix + '-' + crypto.randomUUID();
     const key = 'wardrobe/' + category + '/' + itemId + '.jpg';
-    await createImage(bucket, key, image);
-    items.push({
+    const newItem = {
       id: itemId,
       category,
       description,
       available: true,
       image: key,
       shorts: kind === 'shorts',
-    });
-    await saveState(bucket, catalogKey, state);
-    return json({ id: itemId, catalog: state.value }, 201);
+    };
+    // Each request owns a fresh object. Retry only a rejected catalog CAS,
+    // never delete on a network error where the write may have succeeded.
+    let state = await readState(bucket, catalogKey);
+    requireValid(Array.isArray(state.value.items), 503, 'Invalid catalog');
+    await createImage(bucket, key, image, false);
+    for (let attempt = 0; attempt < 5; attempt++) {
+      if (attempt) state = await readState(bucket, catalogKey);
+      state.value.items.push(newItem);
+      try {
+        await saveState(bucket, catalogKey, state);
+        return json({ id: itemId, catalog: state.value }, 201);
+      } catch (error) {
+        if (error.status !== 409) throw error;
+      }
+    }
+    await bucket.delete(key);
+    throw json({ error: 'Catalog busy. Retry upload.' }, 409);
   }
+  const state = await readState(bucket, catalogKey);
+  const { items } = state.value;
   const item = items.find((x) => x.id === id);
   requireValid(item, 404);
   if (request.method === 'DELETE') {
@@ -371,7 +386,8 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-5',
+        version: 'wardrobely-5.1',
+        monthlyRequestLimit,
         telegramConfigured: botReady(env),
         makeConfigured: bridgeReady(env),
         onDemandConfigured: !!env.OPENAI_API_KEY,
@@ -762,6 +778,7 @@ async function telegramUpdate(env, u) {
     return json({ ok: false, error: 'Update failed' }, 502);
   }
 }
+const monthlyRequestLimit = 30;
 // The limit counts requests, including attempted generations with an unknown
 // billing outcome. A forwarded duplicate must never start another API call.
 async function claimPaid(bucket, update, date) {
@@ -772,7 +789,10 @@ async function claimPaid(bucket, update, date) {
     const old = await bucket.get(key);
     const used = old ? await old.json() : {};
     if (used[id]) return 'duplicate';
-    if (Object.values(used).filter((x) => x === month).length >= 10)
+    if (
+      Object.values(used).filter((x) => x === month).length >=
+      monthlyRequestLimit
+    )
       return 'limit';
     used[id] = month;
     if (
@@ -932,7 +952,8 @@ async function newLooks(env, id, request) {
     return say(env, 'חסרים פריטים או תמונת גוף');
   const claim = await claimPaid(bucket, id, date);
   if (claim === 'duplicate') return;
-  if (claim === 'limit') return say(env, 'הגעת למכסה של עשר בקשות החודש');
+  if (claim === 'limit')
+    return say(env, `הגעת למכסה של ${monthlyRequestLimit} בקשות החודש`);
   const batch = await allocateBatch(bucket, date, 'telegram:' + id);
   await say(env, 'מכין שלושה לוקים לפי הבקשה שלך');
   const plan = await style(env, items, request, {
