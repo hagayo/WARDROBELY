@@ -67,10 +67,32 @@ const worker = new Miniflare({
           pathname.endsWith('malformed.jpg') ? jpg(1) : garmentBytes,
         );
       }
-      if (method === 'sendPhoto') {
+      if (method === 'sendMediaGroup') {
         if (broken) return Response.json({ ok: false }, { status: 500 });
         const form = await request.formData();
-        const photo = form.get('photo');
+        assert.equal(form.has('reply_markup'), false);
+        const media = JSON.parse(form.get('media'));
+        const archive = await read('archive/index.json');
+        const chat = form.get('chat_id');
+        assert.ok(media.length >= 2 && media.length <= 10);
+        const photos = await Promise.all(media.map(async (item) => {
+          assert.equal(item.type, 'photo');
+          const image = form.get(item.media.replace('attach://', ''));
+          return {
+            message_id: ++messageId,
+            caption: item.caption,
+            bytes: Buffer.from(await image.arrayBuffer()),
+            chat,
+            archive,
+          };
+        }));
+        sent.push({ method, photos });
+        return Response.json({ ok: true, result: photos.map(({ message_id }) => ({ message_id })) });
+      }
+      if (method === 'sendPhoto' || method === 'sendDocument') {
+        if (broken) return Response.json({ ok: false }, { status: 500 });
+        const form = await request.formData();
+        const photo = form.get('photo') || form.get('document');
         sent.push({
           message_id: ++messageId,
           method,
@@ -83,6 +105,10 @@ const worker = new Miniflare({
       } else {
         const data = await request.json();
         if (method === 'answerCallbackQuery') callbacks.push(data);
+        else if (method === 'sendMessage') {
+          sent.push({ method, ...data, message_id: ++messageId });
+          return Response.json({ ok: true, result: { message_id: messageId } });
+        }
         else sent.push({ method, ...data });
       }
       return Response.json({ ok: true, result: true });
@@ -208,7 +234,15 @@ async function openMenu(label = 'תמונה שלי') {
   await cb(choice.callback_data);
   return sent.at(-1).reply_markup.inline_keyboard.flat();
 }
-const photos = () => sent.filter((x) => x.method === 'sendPhoto');
+const albums = () => sent.filter((x) => x.method === 'sendMediaGroup');
+const photos = () => sent.flatMap((x) =>
+  x.method === 'sendMediaGroup' ? x.photos :
+  ['sendPhoto', 'sendDocument'].includes(x.method) ? [x] : [],
+);
+const selectors = () => sent.filter((x) =>
+  x.method === 'sendMessage' &&
+  x.reply_markup?.inline_keyboard?.[0]?.[0]?.callback_data?.startsWith('a:'),
+);
 try {
   await put('archive/index.json', []);
   await put('wardrobe/catalog.json', { items });
@@ -240,14 +274,21 @@ try {
       assert.equal(photo.archive[0].batch, a.batch);
       assert.equal(photo.chat, owner);
       assert.deepEqual(photo.bytes, jpg(i + 1));
-      assert.equal(photo.markup.inline_keyboard[0].length, 6);
+      assert.equal(photo.caption, (i + 1) + '. לוק ' + (i + 1));
     }
+    assert.equal(albums().length, 1);
+    assert.equal(selectors().length, 1);
+    assert.equal(selectors()[0].reply_markup.inline_keyboard.length, 1);
+    assert.deepEqual(selectors()[0].reply_markup.inline_keyboard[0].map(x => x.text), ['♡ 1', '♡ 2', '♡ 3']);
+    assert.ok(sent.indexOf(albums()[0]) < sent.indexOf(selectors()[0]));
     broken = true;
     await post('api/looks', form(b.batch), b.token, 201);
     broken = false;
     assert.equal((await read('archive/index.json')).length, 2);
     await update('היום');
     assert.equal(photos().length, 9);
+    assert.equal(albums().length, 3);
+    assert.equal(selectors().length, 3);
   });
   await test('no publication or Telegram on invalid photos or a reservation conflict', async () => {
     const t = await grant(),
@@ -262,46 +303,44 @@ try {
       !(await read('archive/index.json')).some((x) => x.batch === t.batch),
     );
   });
-  await test('rating upsert, choice changes across batches, forged ID rejected', async () => {
-    const photo = photos()[0],
-      other = photos()[4];
-    const keys = photo.markup.inline_keyboard[0];
-    assert.deepEqual(
-      keys.map((k) => k.text),
-      ['1', '2', '3', '4', '5', '♡'],
-    );
+  await test('album selection sync, legacy ratings and forged ID rejected', async () => {
+    const groupA = selectors()[0], groupB = selectors()[1], groupARepeat = selectors()[2];
     const buttons = (message_id) =>
       sent.findLast(
         (x) =>
           x.method === 'editMessageReplyMarkup' && x.message_id === message_id,
       ).reply_markup.inline_keyboard[0];
-    const tap = (photo, i) =>
-      cb(photo.markup.inline_keyboard[0][i].callback_data, {
-        messageId: String(photo.message_id),
+    const tap = (group, i) =>
+      cb(group.reply_markup.inline_keyboard[0][i].callback_data, {
+        messageId: String(group.message_id),
       });
-    for (const i of [0, 4, 5]) await tap(photo, i);
-    assert.deepEqual(
-      buttons(photo.message_id).map((k) => k.text),
-      ['1', '2', '3', '4', '✓5', '♥'],
-    );
-    assert.equal(buttons(photo.message_id)[4].style, 'success');
-    await tap(other, 5);
-    assert.deepEqual(
-      buttons(photo.message_id).map((k) => k.text),
-      ['1', '2', '3', '4', '✓5', '♡'],
-    );
-    assert.equal(buttons(other.message_id)[5].text, '♥');
-    await cb('s:2000-01-01-01:2');
+    // An old message keeps the same callback contract as 5.7.
+    const oldMessage = 777;
+    await cb('r:' + a.batch + ':1:1', { messageId: String(oldMessage) });
+    await cb('r:' + a.batch + ':1:5', { messageId: String(oldMessage) });
+    assert.equal(buttons(oldMessage)[4].text, '✓5');
+    await tap(groupA, 0);
+    assert.equal(buttons(groupA.message_id)[0].text, '♥ 1');
+    assert.equal(buttons(groupARepeat.message_id)[0].text, '♥ 1');
+    assert.equal(buttons(oldMessage)[5].text, '♥');
+    await tap(groupB, 1);
+    assert.equal(buttons(groupA.message_id)[0].text, '♡ 1');
+    assert.equal(buttons(groupARepeat.message_id)[0].text, '♡ 1');
+    assert.equal(buttons(oldMessage)[5].text, '♡');
+    assert.equal(buttons(groupB.message_id)[1].text, '♥ 2');
+    assert.equal(buttons(groupB.message_id)[1].style, 'danger');
+    await cb('a:2000-01-01-01:2');
     assert.match(callbacks.at(-1).text, /כבר לא/);
-    const count = photos().length;
+    const count = selectors().length;
     await update('היום');
-    const repeat = photos().slice(count);
-    assert.equal(repeat[1].markup.inline_keyboard[0][5].text, '♥');
-    assert.equal(repeat[3].markup.inline_keyboard[0][4].text, '✓5');
-    await tap(repeat[3], 2);
-    assert.equal(buttons(photo.message_id)[2].text, '✓3');
-    await tap(photo, 4);
-    assert.equal(buttons(repeat[3].message_id)[4].text, '✓5');
+    const repeat = selectors().slice(count);
+    assert.equal(repeat[0].reply_markup.inline_keyboard[0][1].text, '♥ 2');
+    assert.equal(repeat[1].reply_markup.inline_keyboard[0][0].text, '♡ 1');
+    await cb('s:' + a.batch + ':1', { messageId: String(oldMessage) });
+    assert.equal(buttons(repeat[0].message_id)[1].text, '♡ 2');
+    assert.equal(buttons(repeat[1].message_id)[0].text, '♥ 1');
+    await tap(repeat[0], 1);
+    assert.equal(buttons(repeat[1].message_id)[0].text, '♡ 1');
     assert.equal(
       (await fetch(new URL('internal/telegram-look-messages.json', base)))
         .status,
@@ -317,9 +356,16 @@ try {
   await test('API at most once per update, laundry scoped, current publish pipeline', async () => {
     const start = photos().length;
     await Promise.all(
-      [1, 2].map(() => update('לוק: מכנסיים בכביסה', { update: '999999' })),
+      [1, 2].map(() => update('לוק: קריר בערב, המעיל האדום אבד והמכנסיים בכביסה', { update: '999999' })),
     );
     assert.equal(plans.length, 1);
+    const context = JSON.parse(plans[0].input[0].content[0].text);
+    assert.match(context.request, /קריר בערב/);
+    assert.match(context.request, /המעיל האדום אבד/);
+    assert.equal(context.history.todayLooks.length, 6);
+    assert.ok(context.history.todayLooks.includes('לוק 1'));
+    assert.match(plans[0].instructions, /שכבות חמות/);
+    assert.match(plans[0].instructions, /פריט שאבד/);
     assert.equal(edits.length, 3);
     assert.equal(photos().length, start + 3);
     for (const edit of edits) {

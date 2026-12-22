@@ -33,7 +33,7 @@ try {
   const bucket = await worker.getR2Bucket('WARDROBE_BUCKET');
   await bucket.put('wardrobe/catalog.json', '{"version":1,"items":[]}');
   await bucket.put('archive/index.json', '[]');
-  assert.equal((await call('health', 200)).version, 'wardrobely-5.7');
+  assert.equal((await call('health', 200)).version, 'wardrobely-5.8');
   for (const kind of ['originals', 'tryons']) {
     const folder = 'inspirations/' + kind + '/';
     const index = folder + 'index.json';
