@@ -547,7 +547,8 @@ try {
       ['תמונה שלי', 'תמונת השראה', 'ביטול'],
     );
     const choices = await openMenu();
-    assert.equal(choices.length, 9);
+    assert.equal(choices.length, 10);
+    assert.ok(choices.some(x => x.text === 'אביזרים' && x.callback_data.endsWith(':accessories')));
     assert.ok(choices.every((x) => Buffer.byteLength(x.callback_data) <= 64));
     assert.equal(downloads.length, previousDownloads);
     await update('', photo);

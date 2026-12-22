@@ -81,6 +81,7 @@ function showItems(catalog) {
     ['pants', 'מכנסיים ארוכים', (name) => !shorts(name)],
     ['pants', 'מכנסיים קצרים', shorts],
     ['shoes', 'נעליים'],
+    ['accessories', 'אביזרים'],
   ];
   for (const [folder, title, include] of groups) {
     const files = catalog.items.filter((item) => item.category === folder);

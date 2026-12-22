@@ -1,6 +1,6 @@
 import { Miniflare } from 'miniflare';
 import assert from 'node:assert/strict';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 const owner = randomUUID(),
@@ -33,7 +33,7 @@ try {
   const bucket = await worker.getR2Bucket('WARDROBE_BUCKET');
   await bucket.put('wardrobe/catalog.json', '{"version":1,"items":[]}');
   await bucket.put('archive/index.json', '[]');
-  assert.equal((await call('health', 200)).version, 'wardrobely-5.6');
+  assert.equal((await call('health', 200)).version, 'wardrobely-5.7');
   for (const kind of ['originals', 'tryons']) {
     const folder = 'inspirations/' + kind + '/';
     const index = folder + 'index.json';
@@ -195,6 +195,57 @@ try {
   assert.equal(assigned, batch);
   const grant = (requestId) =>
     call('api/grants', 201, 'POST', publisher, JSON.stringify({ requestId }));
+  // Existing Make contract, disjoint rights. A grant binds all public fields
+  // and the exact JPEG, and does not consume a look sequence number.
+  const sha = (data) => createHash('sha256').update(data).digest('hex');
+  const sample = Buffer.from([255,216,255,0,0,0,0,0,0,7,255,217]);
+  const desc = 'צעיף כחול כהה';
+  const scope = 'item-' + sha(['accessories', desc, sha(sample)].join('\n'));
+  const itemGrant = await grant(scope);
+  assert.equal(itemGrant.batch, scope);
+  assert.equal((await call('health', 200)).itemGrants, 'item-v1');
+  await call('api/grants', 400, 'POST', publisher, '{"requestId":"item-invalid"}');
+  const importForm = (cat = 'accessories', label = desc, bytes = sample) => {
+    const f = new FormData();
+    f.append('category', cat);
+    f.append('description', label);
+    f.append('image', new Blob([bytes], { type: 'image/jpeg' }), 'item.jpg');
+    return f;
+  };
+  const key = itemGrant.token;
+  await call('api/items', 401, 'POST', token, importForm());
+  await call('api/items', 401, 'POST', key + 'x', importForm());
+  await call('api/items', 401, 'POST', key.replace(String(itemGrant.expires), '1000000000000'), importForm());
+  await call('api/looks', 401, 'POST', key, look);
+  await call('api/grants', 401, 'POST', key, JSON.stringify({ requestId: scope }));
+  await call('api/items/shoes-1000', 401, 'DELETE', key);
+  await call('api/items/shoes-1000', 401, 'PATCH', key, '{"available":false}');
+  await call('api/items', 403, 'POST', key, importForm('shirts'));
+  await call('api/items', 403, 'POST', key, importForm('accessories', 'other'));
+  await call('api/items', 403, 'POST', key, importForm('accessories', desc, Buffer.from(sample).fill(8,9,10)));
+  const extra = importForm();
+  extra.append('description', 'extra');
+  await call('api/items', 400, 'POST', key, extra);
+  const sendItem = () => fetch(new URL('api/items', workerURL), {
+    method: 'POST', headers: { Authorization: 'Bearer ' + key }, body: importForm(),
+  });
+  const workerURL = await worker.ready;
+  const responses = await Promise.all([sendItem(), sendItem()]);
+  assert.deepEqual(responses.map(x => x.status).sort(), [200, 201]);
+  for (const r of responses) {
+    assert.deepEqual(await r.json(), { id: 'accessory-001', created: r.status === 201 });
+  }
+  const again = await call('api/items', 200, 'POST', (await grant(scope)).token, importForm());
+  assert.equal(again.created, false);
+  const accessories = (await call('wardrobe/catalog.json', 200)).items.filter(x => x.category === 'accessories');
+  assert.equal(accessories.length, 1);
+  assert.equal(accessories[0].description, desc);
+  assert.equal((await bucket.list({ prefix: 'wardrobe/accessories/' })).objects.length, 1);
+  assert.equal(sha(Buffer.from(await (await bucket.get(accessories[0].image)).arrayBuffer())), sha(sample));
+  await call(accessories[0].image, 200);
+  await call('api/items/' + again.id, 200, 'DELETE', owner);
+  await call('api/items', 409, 'POST', key, importForm());
+  assert.deepEqual(await call('archive/index.json', 200), []);
   const concurrent = await Promise.all(
     ['telegram-123', 'telegram-124', 'telegram-123', 'daily-job-1'].map(grant),
   );

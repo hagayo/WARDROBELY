@@ -13,6 +13,7 @@ const categories = new Map(
     coats: 'coat',
     sweaters: 'sweater',
     shoes: 'shoes',
+    accessories: 'accessory',
   }),
 );
 const headers = {
@@ -94,12 +95,19 @@ function lastItemNumber(catalog, category) {
   return last;
 }
 
-async function addItem(bucket, kind, description, file, uploadId) {
+async function addItem(bucket, kind, description, file, uploadId, grant) {
   const category = kind === 'shorts' ? 'pants' : kind;
   requireValid(categories.has(category));
   description = description || kind;
   requireValid(shortText(description));
   const image = await jpeg(file);
+  if (grant) {
+    const input = [kind, description, image.hash].join('\n');
+    const expected = 'item-' + (await digest(new TextEncoder().encode(input)));
+    requireValid(grant.scope === expected, 403, 'Item does not match grant');
+    // Replays and parallel imports of identical JPEGs share a single claim.
+    uploadId = 'image:' + image.hash;
+  }
   const prefix = categories.get(category);
   // Keep retries independent of the public item ID. Never store a callback
   // token, Telegram file ID or message ID in the public catalog.
@@ -112,6 +120,10 @@ async function addItem(bucket, kind, description, file, uploadId) {
     const state = await readState(bucket, catalogKey);
     const catalog = state.value;
     requireValid(Array.isArray(catalog.items), 503, 'Invalid catalog');
+    if (grant && grant.expires <= (catalog.revokedItemGrantsThrough ?? 0)) {
+      if (pending) await bucket.delete(pending.image);
+      throw json({ error: 'Catalog deletion. Recheck and renew grant.' }, 409);
+    }
     if (uploadRef) {
       const existing = catalog.items.find(
         (x) => x.uploadRef === uploadRef || x.id === prefix + '-' + uploadId,
@@ -119,6 +131,7 @@ async function addItem(bucket, kind, description, file, uploadId) {
       if (existing) {
         if (pending && pending.image !== existing.image)
           await bucket.delete(pending.image);
+        if (grant) return json({ id: existing.id, created: false });
         return json({ id: existing.id, catalog }, 201);
       }
     }
@@ -156,6 +169,7 @@ async function addItem(bucket, kind, description, file, uploadId) {
     catalog.items.push(pending);
     try {
       await saveState(bucket, catalogKey, state);
+      if (grant) return json({ id: pending.id, created: true }, 201);
       return json({ id: pending.id, catalog }, 201);
     } catch (error) {
       // An ambiguous network failure may follow a successful index write.
@@ -166,14 +180,23 @@ async function addItem(bucket, kind, description, file, uploadId) {
   throw json({ error: 'Catalog busy. Retry upload.' }, 409);
 }
 
-async function itemAction(request, bucket, id) {
+async function itemAction(request, bucket, id, grant) {
   if (!id) {
     const form = await request.formData();
+    if (grant) {
+      requireValid(
+        [...form.keys()].length === 3 &&
+          shortText(form.get('description')) &&
+          form.has('category') && form.has('image'),
+      );
+    }
     return addItem(
       bucket,
       form.get('category'),
       form.get('description'),
       form.get('image'),
+      undefined,
+      grant,
     );
   }
   const state = await readState(bucket, catalogKey);
@@ -181,6 +204,8 @@ async function itemAction(request, bucket, id) {
   const item = items.find((x) => x.id === id);
   requireValid(item, 404);
   if (request.method === 'DELETE') {
+    // Do not let an outstanding import ticket recreate a deleted item.
+    state.value.revokedItemGrantsThrough = Date.now() + ticketLifetime;
     state.value.retiredThrough ??= {};
     state.value.retiredThrough[item.category] = lastItemNumber(
       state.value,
@@ -219,7 +244,10 @@ function localDate() {
     timeZone: 'Asia/Jerusalem',
   }).format(new Date());
 }
-// The broker keeps the permanent publisher secret. Each ticket is limited to one batch.
+// The existing Make broker transports either a look batch or an item
+// commitment in its "batch" field. Their signed namespaces never intersect.
+const itemPattern = /^item-[0-9a-f]{64}$/;
+const ticketLifetime = 600000;
 async function signTicket(payload, secret) {
   const encoder = new TextEncoder();
   const key = await crypto.subtle.importKey(
@@ -299,35 +327,36 @@ async function issueTicket(request, env) {
   );
   const secret = env.LOOK_PUBLISH_TOKEN;
   requireValid(secret?.length >= 32, 503, 'Publisher disabled');
-  await ensureDocuments(env.WARDROBE_BUCKET);
-  const batch = await allocateBatch(
-    env.WARDROBE_BUCKET,
-    localDate(),
-    body.requestId,
-  );
-  const expires = Date.now() + 600000;
+  let batch = body.requestId;
+  if (batch.startsWith('item-')) {
+    requireValid(itemPattern.test(batch));
+  } else {
+    await ensureDocuments(env.WARDROBE_BUCKET);
+    batch = await allocateBatch(env.WARDROBE_BUCKET, localDate(), batch);
+  }
+  const expires = Date.now() + ticketLifetime;
   return json(
     { batch, expires, token: await signTicket(batch + '.' + expires, secret) },
     201,
   );
 }
-async function permittedBatch(auth, secret) {
+async function permittedTicket(auth, secret, pattern) {
   if (
     !secret ||
     secret.length < 32 ||
     !auth?.startsWith('Bearer ') ||
-    auth.length > 128
+    auth.length > 144
   )
     return null;
   const [batch, expires] = auth.slice(7).split('.');
   if (
-    !batchPattern.test(batch) ||
+    !pattern.test(batch) ||
     !/^\d{13}$/.test(expires) ||
     Number(expires) <= Date.now()
   )
     return null;
   return matches(auth, await signTicket(batch + '.' + expires, secret))
-    ? batch
+    ? { scope: batch, expires: Number(expires) }
     : null;
 }
 async function publish(form, env, allowedBatch, inspirationId) {
@@ -576,7 +605,8 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-5.6',
+        version: 'wardrobely-5.7',
+        itemGrants: 'item-v1',
         monthlyRequestLimit,
         telegramConfigured: botReady(env),
         makeConfigured: bridgeReady(env),
@@ -672,9 +702,10 @@ async function route(request, env) {
   const publishing = key === 'api/looks' && method === 'POST';
   const granting = key === 'api/grants' && method === 'POST';
   const publisher = granting && matches(auth, env.LOOK_PUBLISH_TOKEN);
+  const adding = key === 'api/items' && method === 'POST';
   const ticket =
-    publishing && !admin
-      ? await permittedBatch(auth, env.LOOK_PUBLISH_TOKEN)
+    (publishing || adding) && !admin
+      ? await permittedTicket(auth, env.LOOK_PUBLISH_TOKEN, adding ? itemPattern : batchPattern)
       : null;
   requireValid(admin || publisher || ticket, 401, 'Unauthorized');
   if (method === 'POST' && key === 'api/initialize') {
@@ -694,9 +725,8 @@ async function route(request, env) {
     );
   }
   if (granting) return issueTicket(request, env);
-  if (publishing) return publish(await request.formData(), env, ticket);
-  if (method === 'POST' && key === 'api/items')
-    return itemAction(request, bucket);
+  if (publishing) return publish(await request.formData(), env, ticket?.scope);
+  if (adding) return itemAction(request, bucket, undefined, ticket);
   const match = /^api\/(items|looks)\/([a-z0-9-]+)$/.exec(key);
   requireValid(match && ['PATCH', 'DELETE'].includes(method), 405);
   return match[1] === 'items'
@@ -963,6 +993,7 @@ const garmentNames = {
   shorts: 'מכנסיים קצרים',
   coats: 'מעיל',
   shoes: 'נעליים',
+  accessories: 'אביזרים',
 };
 const uploadHint =
   'שלח תמונה של פריט, לוק שלם או תמונת השראה. לשמירת הרזולוציה המקורית שלח קובץ JPG עד 12MB.';
@@ -1005,7 +1036,7 @@ function uploadMenu(id, mode) {
           [pick('shirts'), pick('sweaters')],
           [pick('pants'), pick('shorts')],
           [pick('coats'), pick('shoes')],
-          [pick('look', 'הוספת לוק')],
+          [pick('accessories'), pick('look', 'הוספת לוק')],
           back,
         ],
       },
@@ -1548,7 +1579,7 @@ async function style(env, items, request, history, reference) {
   const needsShoes = [...allowed.values()].some((x) => x.category === 'shoes');
   return plan.looks.map(({ items: chosen, label, wearing }) => {
     if (reference) requireValid(shortText(wearing));
-    requireValid(shortText(label) && chosen.length >= 2 && chosen.length <= 5);
+    requireValid(shortText(label) && chosen.length >= 2 && chosen.length <= categories.size);
     const pieces = chosen.map((id) => allowed.get(id));
     requireValid(pieces.every(Boolean));
     const cats = new Set(pieces.map((x) => x.category));
@@ -1559,7 +1590,7 @@ async function style(env, items, request, history, reference) {
         (!needsShoes || cats.has('shoes')),
     );
     const identity = pieces
-      .filter((x) => x.category !== 'shoes')
+      .filter((x) => !['shoes', 'accessories'].includes(x.category))
       .map((x) => x.id)
       .sort()
       .join('/');

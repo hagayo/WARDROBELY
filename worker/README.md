@@ -8,7 +8,7 @@ GET /health reports version, state presence and secret configuration. GET /wardr
 
 Use Authorization Bearer with the admin key for management.
 
-- POST /api/items accepts multipart category (shirts, sweaters, coats, pants, shorts or shoes), image (JPEG, max 12 MiB), optional description.
+- POST /api/items accepts multipart category (shirts, sweaters, coats, pants, shorts, shoes or accessories), image (JPEG, max 12 MiB), optional description.
 - PATCH /api/items/{id} accepts JSON with available (boolean) and/or description. DELETE removes item and photo.
 - POST /api/looks accepts the assigned batch (optional with a ticket), one to three image fields (JPEG) and one label per image, in order. PATCH /api/looks/{batch} accepts a JSON labels array inside an object. DELETE removes the batch and its photos.
 - POST /api/grants accepts JSON {"requestId":"daily-2026-12-20"} with the publisher key. Use a stable opaque ID per logical request (8-100 ASCII letters, numbers, underscores, colons or hyphens). The Worker allocates the batch for the Israel date. A retry with the same ID reuses the number on the same day. Numbers may have gaps after abandoned grants. Explicit admin batch numbers are only for importing earlier dates. Use the returned token as Bearer on POST /api/looks within ten minutes for that batch only. Keep the publisher key in a trusted broker. Never expose the admin key to a scheduled task.
@@ -27,7 +27,7 @@ After an upload choose תמונה שלי for the existing free item and personal
 
 The two R2 indexes initialize lazily on first use. Each keeps its newest 30 entries, independent of age and of the other index. The Worker removes evicted images after the index write. Like personal uploads, a source JPEG retains its original compression after metadata cleanup. Generated edits use compression 90. Public images must be reachable through the Worker for the model to fetch them. No new credentials, mappings, scheduled jobs or migration are required. Test only with images you intend to publish. Selecting a generation makes paid API calls.
 
-## Telegram deployment (wardrobely-5.6)
+## Telegram deployment (wardrobely-5.7)
 
 Start from the v3 protocol. No Cloudflare schedule or direct Worker webhook registration is required. GitHub Pages hosts only static application code. Do not run the historical importer to populate the live archive.
 
@@ -62,3 +62,13 @@ Preserve the catalog's retiredThrough counters when editing R2 manually. Deletin
 - Paid requests use the wardrobe, profile, preferences, recent ratings and choices, and the weather or event details provided in the request. No calendar credentials are shared with the Worker. One request can make one style call and three image edits. Images are stored at the generated 1024 by 1536 resolution, JPEG compression parameter 90. The monthly cap counts up to 30 reserved requests per Israel calendar month, including failed attempts. Daily publications do not count. The limit is reported as monthlyRequestLimit in /health. Replaying the same Telegram update cannot cause a second paid attempt. If Make times out, check the archive before issuing a new request. Cloudflare CPU limits still apply.
 - Each successful current publication prunes alternatives older than three calendar months, keeping the chosen outfit until eighteen months. The index is updated before deletion. Ratings and preferences are retained. Check Worker logs for incomplete cleanup, and inspect unreferenced objects separately.
 - Run npm install and npm test in worker with Node 24. Tests use local R2 and outbound mocks. The simulated failure intentionally logs unsent photos. They do not verify live credentials, production timing or image quality.
+
+## Importing individual products from chat (5.7)
+
+The private source photograph stays in ChatGPT. Only inspected, isolated product JPEGs and concise Hebrew descriptions belong in the public catalog. Compare visually against all entries, even unavailable ones. Skip existing items, ask about ambiguous matches and avoid reconstructing hidden details. Use accessories for hats, scarves, glasses and similar items. No separate Make scenario or new secret is needed.
+
+1. Check GET /health for itemGrants equal to item-v1 before requesting any grant. Older versions allocate a look batch for any request ID.
+2. For one clean JPEG, compute its lowercase SHA-256 hex digest. Join the category, exact description and digest with LF, with no trailing LF. Set requestId to item- followed by the lowercase SHA-256 hex digest of that UTF-8 string.
+3. Pass requestId through Wardrobely-Publish-Grant, just as for looks. The returned batch must equal requestId. The ten-minute bearer ticket is scoped to the exact content and POST /api/items. It cannot edit or delete records or publish looks.
+4. Send multipart fields category, description and image exactly once. Use HTTPS without redirects. Never log the bearer. A new record returns 201 and created=true. A byte-identical chat retry returns 200 and created=false. Verify the returned id, catalog entry and JPEG digest. Never create a second rendering solely to retry an upload.
+5. Any catalog deletion invalidates outstanding item grants. Re-read the catalog before renewing. Report partial success per item. Visual duplicate detection belongs to the chat workflow, while the Worker deduplicates byte-identical chat imports.
