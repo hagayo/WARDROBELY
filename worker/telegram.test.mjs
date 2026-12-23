@@ -33,7 +33,7 @@ let messageId = 1000,
   serial = 100;
 const worker = new Miniflare({
   modules: true,
-  scriptPath: fileURLToPath(new URL('./src/index.js', import.meta.url)),
+  scriptPath: fileURLToPath(new URL('./dist/worker.js', import.meta.url)),
   compatibilityDate: '2026-06-01',
   bindings: {
     WARDROBE_ADMIN_TOKEN: admin,
