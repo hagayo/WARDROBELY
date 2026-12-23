@@ -1,3 +1,4 @@
+import { reviewHeart, openReviews } from './purchase-bot.js';
 import { catalogKey, json, readState, localDate, archiveKey } from './core.js';
 import { itemAction } from './catalog.js';
 import {
@@ -11,6 +12,7 @@ import {
   addButton,
   closetButton,
   suitcaseButton,
+  purchaseButton,
 } from './telegram.js';
 import { deliver, feedback } from './delivery.js';
 import { uploadHint, offerUpload, acceptUpload } from './uploads.js';
@@ -45,6 +47,8 @@ async function action(env, u) {
       callback_query_id: u.callback,
       text,
     }).catch(() => {});
+  const heart = /^heart:([a-f0-9]{24}):([01])$/.exec(u.data);
+  if (heart) return reviewHeart(env, u, heart[1], heart[2] === '1', ack);
   const add = /^add:([a-f0-9]{24}):([a-z]+)$/.exec(u.data);
   if (add) return acceptUpload(env, u, add[1], add[2], ack);
   const m =
@@ -112,6 +116,16 @@ async function telegramUpdate(env, u) {
   try {
     if (callback) await action(env, u);
     else if (u.photoId || u.documentId) await offerUpload(env, u);
+    else if (
+      [
+        purchaseButton,
+        'כדאי לי לקנות?',
+        'כדאי לי לקנות את הבגד הזה?',
+        'בגדים שאהבתי',
+        '/start wardrobely_likes',
+      ].includes(text)
+    )
+      await openReviews(env);
     else if (text === 'היום' || text === todayButton) {
       const date = localDate();
       const entries = (

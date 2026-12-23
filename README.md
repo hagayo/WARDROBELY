@@ -1,5 +1,13 @@
 # WARDROBELY
 
+## 6.1 - shopping and try-on
+
+Send a garment to @WardrobelyBot and choose כדאי לי לקנות?. The public gallery at ?view=liked shows the most recent 30 completed reviews, including negative recommendations. The heart records the owner's own choice. See [deployment and access](worker/README.md#61---purchase-checks).
+
+## 6.0 - suitcase and modular Worker
+
+Enter country, city and days per stop, then prepare the suitcase. Ambiguous matches prompt a selection inline. Run `node --test tests/*.test.*` with Playwright and Chromium installed. Run `npm test` in worker/ to rebuild the single-file Dashboard bundle and test with simulated external services. Edit instructions in `worker/src/prompts/`.
+
 ## Version 5.9 - suitcase planner
 
 The site has a personal trip planner at `?view=suitcase` (country, city, start date, ordered stays and a shared packing recommendation). It reads the current R2 wardrobe via the Worker and queries Open-Meteo directly in the browser. See [feature design and constraints](docs/suitcase-5.9.md). No additional secrets or paid generation. The Telegram shortcut requires Worker 5.9.

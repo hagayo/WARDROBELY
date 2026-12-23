@@ -109,6 +109,7 @@ async function permittedTicket(auth, secret, pattern) {
 }
 
 export {
+  signTicket,
   itemPattern,
   ticketLifetime,
   allocateBatch,

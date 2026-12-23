@@ -92,7 +92,7 @@ async function exercise(browser, width) {
   });
   await page.goto(site);
   const nav = page.locator('nav button');
-  const labels = ['הלוק היומי', 'לוק לפי תאריך', 'הפריטים שלי', 'השראות', 'מזוודה'];
+  const labels = ['הלוק היומי', 'לוק לפי תאריך', 'הפריטים שלי', 'השראות', 'מזוודה', 'בגדים שאהבתי'];
   assert.deepEqual(
     (await nav.allTextContents()).map((x) => x.trim()),
     labels,

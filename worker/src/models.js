@@ -120,6 +120,13 @@ async function style(env, items, request, history, reference) {
   });
 }
 async function renderOutfit(env, look, reference) {
+  return renderPortrait(
+    env,
+    reference ? [reference] : look.pieces.map((x) => media + x.image),
+    reference ? inspirationFitting : outfitFitting(look.wearing),
+  );
+}
+export async function renderPortrait(env, references, prompt) {
   const result = await openai(
     env,
     'images/edits',
@@ -130,11 +137,8 @@ async function renderOutfit(env, look, reference) {
       output_format: 'jpeg',
       output_compression: 90,
       n: 1,
-      images: [
-        bodyPhoto,
-        ...(reference ? [reference] : look.pieces.map((x) => media + x.image)),
-      ].map((image_url) => ({ image_url })),
-      prompt: reference ? inspirationFitting : outfitFitting(look.wearing),
+      images: [bodyPhoto, ...references].map((image_url) => ({ image_url })),
+      prompt,
     },
     190000,
   );
@@ -169,4 +173,12 @@ function availableItems(catalog) {
   );
 }
 
-export { media, style, renderOutfit, verifyItems, availableItems };
+export {
+  openai,
+  bodyPhoto,
+  media,
+  style,
+  renderOutfit,
+  verifyItems,
+  availableItems,
+};

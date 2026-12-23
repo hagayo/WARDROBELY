@@ -1,3 +1,4 @@
+import { publicReviews, selectReview } from './purchases.js';
 import {
   catalogKey,
   headers,
@@ -26,7 +27,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-6.0',
+        version: 'wardrobely-6.1',
         itemGrants: 'item-v1',
         monthlyRequestLimit,
         telegramConfigured: botReady(env),
@@ -46,6 +47,7 @@ async function readPublic(bucket, key, env) {
     return json((await readState(bucket, key)).value);
   if (key === 'today.json')
     return json((await readState(bucket, archiveKey)).value[0] ?? null);
+  if (key.startsWith('purchases/')) return publicReviews(bucket, key);
   const library =
     /^inspirations\/(originals|tryons)\/(index\.json|[a-zA-Z0-9_-]+\.jpg)$/.exec(
       key,
@@ -118,6 +120,21 @@ async function route(request, env) {
       env,
       Object.fromEntries(new URLSearchParams(await request.text())),
     );
+  }
+  const heart = /^api\/purchases\/([a-f0-9]{24})\/like$/.exec(key);
+  if (method === 'PATCH' && heart) {
+    requireValid(
+      await permittedTicket(auth, env.LOOK_PUBLISH_TOKEN, /^hearts$/),
+      401,
+    );
+    const length = Number(request.headers.get('Content-Length'));
+    requireValid(length > 0 && length <= 80, 413);
+    const data = await request.json();
+    requireValid(
+      data && Object.keys(data).length === 1 && typeof data.liked === 'boolean',
+    );
+    const { id, liked } = await selectReview(bucket, heart[1], data.liked);
+    return json({ id, liked });
   }
   const admin = matches(auth, env.WARDROBE_ADMIN_TOKEN);
   const publishing = key === 'api/looks' && method === 'POST';

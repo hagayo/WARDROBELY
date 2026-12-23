@@ -1,3 +1,4 @@
+import { checkPurchase } from './purchase-bot.js';
 import { digest, localDate, changeRecords } from './core.js';
 import { addItem } from './catalog.js';
 import { allocateBatch } from './grants.js';
@@ -62,10 +63,11 @@ function uploadMenu(id, mode) {
       },
     };
   return {
-    text: 'איזו תמונה זו?',
+    text: 'מה תרצה לעשות עם התמונה? בדיקת קנייה כוללת הדמיה בתשלום. התמונה והתוצאה יפורסמו באתר הציבורי.',
     reply_markup: {
       inline_keyboard: [
         [pick('mine', 'תמונה שלי'), pick('inspire', 'תמונת השראה')],
+        [pick('purchase', 'כדאי לי לקנות?')],
         [cancel],
       ],
     },
@@ -125,10 +127,12 @@ async function offerUpload(env, u) {
 
 async function acceptUpload(env, u, id, kind, ack) {
   const navigate = ['mine', 'inspire', 'back'].includes(kind);
+  const purchase = kind === 'purchase';
   const inspired = ['exact', 'similar', 'both'].includes(kind);
   if (
     !navigate &&
     !inspired &&
+    !purchase &&
     kind !== 'cancel' &&
     kind !== 'look' &&
     !Object.hasOwn(garmentNames, kind)
@@ -147,8 +151,12 @@ async function acceptUpload(env, u, id, kind, ack) {
       return { navigate: true };
     }
     // Older pending uploads have no mode and can still use their personal buttons.
-    if ((row.mode ?? 'mine') !== (inspired ? 'inspire' : 'mine')) return null;
-    row.busy = now + (inspired ? 6 * 60000 : uploadLeaseMs);
+    if (
+      (row.mode ?? 'mine') !==
+      (purchase ? 'back' : inspired ? 'inspire' : 'mine')
+    )
+      return null;
+    row.busy = now + (inspired || purchase ? 6 * 60000 : uploadLeaseMs);
     return { file: row.file, date: row.date || localDate(), busy: row.busy };
   });
   if (!claim) return ack('הבקשה כבר טופלה, בטיפול או פגה');
@@ -167,12 +175,16 @@ async function acceptUpload(env, u, id, kind, ack) {
       ...uploadMenu(id, kind),
     });
   if (claim.cancelled) return finish('ההוספה בוטלה');
-  if (inspired) {
+  if (inspired || purchase) {
     let status;
     try {
-      status = await runInspiration(env, id, kind, claim.file, finish);
+      status = purchase
+        ? await checkPurchase(env, id, claim.file, finish)
+        : await runInspiration(env, id, kind, claim.file, finish);
     } catch {
-      status = 'הפעולה לא הושלמה. בדוק את ההשראות באתר לפני ניסיון נוסף.';
+      status = purchase
+        ? 'בדיקת הקנייה לא הושלמה. בדוק את ״בגדים שאהבתי״ לפני ניסיון נוסף.'
+        : 'הפעולה לא הושלמה. בדוק את ההשראות באתר לפני ניסיון נוסף.';
     }
     await changeUploads(bucket, (records) => {
       if (records[id]?.busy !== claim.busy) return null;

@@ -89,3 +89,13 @@ See [the feature design](../docs/suitcase-5.9.md).
 
 ## 6.0
 Edit the ES modules under src/. Model instructions for wardrobe looks and inspirations live in src/prompts/. The scheduled ChatGPT prompt is still managed separately in daily-task.he.md. Telegram transport, upload flow, delivery, catalog, archive, grants, quota and model requests are separate modules. Wrangler starts at src/index.js. For a manual dashboard deployment run npm install and npm test in worker/ and copy the entire generated dist/worker.js as one file. Don't edit the bundle by hand.
+
+## 6.1 - purchase checks
+
+Paste **worker/dist/worker.js** into the existing Cloudflare Worker and deploy. Keep all existing bindings and secrets. Check /health for wardrobely-6.1. The existing Make bridge forwards the same photo and callback fields. No migration or daily task change is needed. Send /start to refresh a cached Telegram keyboard.
+
+In the owner's private chat, send a photo or JPEG and select כדאי לי לקנות?. A valid candidate uses one slot from the existing 30-request monthly quota (one analysis and one image edit). An unclear image stops before editing. Failed paid attempts still count. An upload ID can be claimed only once. Telegram and API failures do not trigger a second paid call. A failure after publication leaves the review available in the gallery.
+
+GET /purchases/index.json returns at most 30 completed reviews, newest first, independent of verdict and like state. Each has id, createdAt, garment, verdict, summary, advice, original, tryon and liked. JPEGs are public only when indexed. A conditional index update publishes the pair and retires the oldest pair. Source images use the existing JPEG metadata filter. Eviction cleanup is best-effort. These reviews never modify the catalog, daily archive or inspiration library.
+
+The heart can be set directly in Telegram. The verified private bot also issues a gallery link with a scoped bearer grant for 10 minutes in its fragment. Do not forward it. The gallery clears the fragment, holds the grant in memory only, and can PATCH /api/purchases/{id}/like with a boolean liked. A fresh public visit has read access only and links to the private bot for editing. The signing key never leaves the Worker. A heart grant cannot publish a look or change the catalog. Purchased status is reserved for a future version.

@@ -4,10 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>WARDROBELY</title>
-    <link rel="stylesheet" href="css/style.css?v=6.0" />
-    <script defer src="js/app.js?v=6.0"></script>
+    <link rel="stylesheet" href="css/style.css?v=6.1" />
+    <link rel="stylesheet" href="css/liked.css?v=6.1" />
+    <script defer src="js/liked.js?v=6.1"></script>
+    <script defer src="js/app.js?v=6.1"></script>
     <script defer src="js/upload.js?v=r2-5.1"></script>
-    <script type="module" src="js/suitcase.mjs?v=6.0"></script>
+    <script type="module" src="js/suitcase.mjs?v=6.1"></script>
   </head>
   <body>
     <header>
@@ -31,6 +33,9 @@
         </button>
         <button type="button" aria-controls="suitcase" data-page="suitcase">
           מזוודה
+        </button>
+        <button type="button" aria-controls="liked" data-page="liked">
+          בגדים שאהבתי
         </button>
       </nav>
     </header>
@@ -59,6 +64,7 @@
       <div id="archive" hidden></div>
       <div id="items" hidden></div>
       <div id="inspirations" hidden></div>
+      <div id="liked" hidden></div>
       <div id="suitcase" hidden>
         <div class="trip-editor">
           <form id="tripForm">
@@ -96,6 +102,7 @@
       </div>
       <dialog aria-label="תמונה מוגדלת"><img alt="" /></dialog>
     </main>
+    <dialog id="reviewDetails" aria-labelledby="reviewTitle"></dialog>
     <dialog id="upload" aria-labelledby="uploadTitle">
       <form id="itemForm">
         <h2 id="uploadTitle">הוספת פריט</h2>
