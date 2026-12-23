@@ -1,4 +1,4 @@
-import { publicReviews, selectReview } from './purchases.js';
+import { publicReviews, selectReview, buyReview } from './purchases.js';
 import {
   catalogKey,
   headers,
@@ -27,7 +27,9 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-6.1',
+        version: 'wardrobely-6.2',
+        backgroundRemovalConfigured:
+          typeof env.WARDROBE_IMAGES?.input === 'function',
         itemGrants: 'item-v1',
         monthlyRequestLimit,
         telegramConfigured: botReady(env),
@@ -121,10 +123,38 @@ async function route(request, env) {
       Object.fromEntries(new URLSearchParams(await request.text())),
     );
   }
+  const buy = /^api\/purchases\/([a-f0-9]{24})\/buy$/.exec(key);
+  if (method === 'POST' && buy) {
+    requireValid(
+      await permittedTicket(auth, env.LOOK_PUBLISH_TOKEN, /^reviews$/),
+      401,
+    );
+    const size = Number(request.headers.get('Content-Length'));
+    requireValid(size > 0 && size <= 80, 413);
+    const data = await request.json();
+    requireValid(
+      data &&
+        typeof data === 'object' &&
+        !Array.isArray(data) &&
+        Object.keys(data).every(
+          (k) => k === 'category' && typeof data.category === 'string',
+        ),
+    );
+    const { id, itemId, purchasedAt } = await buyReview(
+      env,
+      buy[1],
+      data.category,
+    );
+    return json({ id, itemId, purchasedAt });
+  }
   const heart = /^api\/purchases\/([a-f0-9]{24})\/like$/.exec(key);
   if (method === 'PATCH' && heart) {
     requireValid(
-      await permittedTicket(auth, env.LOOK_PUBLISH_TOKEN, /^hearts$/),
+      await permittedTicket(
+        auth,
+        env.LOOK_PUBLISH_TOKEN,
+        /^(?:hearts|reviews)$/,
+      ),
       401,
     );
     const length = Number(request.headers.get('Content-Length'));
@@ -168,7 +198,8 @@ async function route(request, env) {
   }
   if (granting) return issueTicket(request, env);
   if (publishing) return publish(await request.formData(), env, ticket?.scope);
-  if (adding) return itemAction(request, bucket, undefined, ticket);
+  if (adding)
+    return itemAction(request, bucket, undefined, ticket, env.WARDROBE_IMAGES);
   const match = /^api\/(items|looks)\/([a-z0-9-]+)$/.exec(key);
   requireValid(match && ['PATCH', 'DELETE'].includes(method), 405);
   return match[1] === 'items'

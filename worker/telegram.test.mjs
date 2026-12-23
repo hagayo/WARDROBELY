@@ -10,14 +10,20 @@ const garmentBytes = await sharp({
 import { Miniflare, Response } from 'miniflare';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import { fileURLToPath } from 'node:url';
+import {albumMarks} from './src/album-marks.js';
+import {imageTestModules,simulateAlbum,simulateCutout,cutouts} from './test-images.mjs';
+import {signTicket} from './src/grants.js';
+let failCutout=false,failAlbum=false;
 import test from 'node:test';
 const admin = randomUUID(),
   publisher = randomUUID(),
   bridge = randomUUID(),
   owner = '54321',
   bot = '99999';
-const jpg = (i) => Buffer.from([255, 216, 255, 0, 0, 0, 0, 0, 0, i, 255, 217]);
+const fixtures=await Promise.all(Array.from({length:8},(_,i)=>sharp({
+  create:{width:300,height:450,channels:3,background:{r:240,g:235,b:210+i*5}},
+}).jpeg({quality:90}).toBuffer()));
+const jpg = (i) => fixtures[i%fixtures.length];
 const iso = new Intl.DateTimeFormat('sv-SE', {
   timeZone: 'Asia/Jerusalem',
 }).format(new Date());
@@ -33,8 +39,7 @@ let messageId = 1000,
   invalid = false,
   serial = 100;
 const worker = new Miniflare({
-  modules: true,
-  scriptPath: fileURLToPath(new URL('./dist/worker.js', import.meta.url)),
+  modules: imageTestModules,
   compatibilityDate: '2026-06-01',
   bindings: {
     WARDROBE_ADMIN_TOKEN: admin,
@@ -47,6 +52,7 @@ const worker = new Miniflare({
   r2Buckets: ['WARDROBE_BUCKET'],
   outboundService: async (request) => {
     const { hostname, pathname } = new URL(request.url);
+    if (hostname==='cutout.test')return pathname==='/segment'?simulateCutout(request,failCutout):simulateAlbum(request,failAlbum);
     if (hostname === 'api.telegram.org') {
       const method = pathname.split('/').at(-1);
       if (method === 'getFile') {
@@ -65,7 +71,7 @@ const worker = new Miniflare({
       if (pathname.startsWith('/file/')) {
         downloads.push(pathname.split('/').slice(-2).join('/'));
         return new Response(
-          pathname.endsWith('malformed.jpg') ? jpg(1) : garmentBytes,
+          pathname.endsWith('malformed.jpg') ? Buffer.from([255,216,255,0,0,0,0,0,0,1,255,217]) : garmentBytes,
         );
       }
       if (method === 'sendMediaGroup') {
@@ -121,7 +127,7 @@ const worker = new Miniflare({
         plans.push(data);
         if(data.text.format.name==='purchase_review'){
           return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
-            decision:reviewMode==='unclear'?'unclear':'skip',garment:'סוודר ירוק',summary:'דומה לסוודר שכבר יש לך',advice:'אפשר לשלב אותו עם המכנסיים הכחולים.',items:reviewMode==='invalid'?['shirt-2']:['pants-1','shoes-1']
+            decision:reviewMode==='unclear'?'unclear':'skip',category:'sweaters',garment:'סוודר ירוק',summary:'דומה לסוודר שכבר יש לך',advice:'אפשר לשלב אותו עם המכנסיים הכחולים.',items:reviewMode==='invalid'?['shirt-2']:['pants-1','shoes-1']
           })}]}]});
         }
         const match = data.input[0].content.some((x) =>
@@ -292,7 +298,13 @@ try {
     for (const [i, photo] of photos().entries()) {
       assert.equal(photo.archive[0].batch, a.batch);
       assert.equal(photo.chat, owner);
-      assert.deepEqual(photo.bytes, jpg(i + 1));
+      const original=jpg(i+1);
+      const saved=await bucket.get('archive/'+a.batch+'/outfit-'+(i+1)+'.jpg');
+      assert.deepEqual(Buffer.from(await saved.arrayBuffer()),original);
+      const digit=await sharp(Buffer.from(albumMarks[i],'base64')).resize(48,48).toBuffer();
+      const numbered=await sharp(original).composite([{input:digit,left:15,top:15}]).jpeg({quality:90}).toBuffer();
+      assert.deepEqual(photo.bytes, numbered);
+      assert.notDeepEqual(photo.bytes,original);
       assert.equal(photo.caption, (i + 1) + '. לוק ' + (i + 1));
     }
     assert.equal(albums().length, 1);
@@ -578,7 +590,7 @@ try {
     return sent.at(-1).reply_markup.inline_keyboard.flat().find(x=>x.text==='כדאי לי לקנות?').callback_data;
   }
   const reviewIndex='purchases/index.json';
-  await test('purchase: one fitting, negative retained, owner only, heart grant scoped to reviews, no wardrobe/archive change',async()=>{
+  await test('purchase: one fitting, negative retained, owner only, gallery grant scoped to reviews, no wardrobe/archive change',async()=>{
     const before=await read('wardrobe/catalog.json'), archive=await read('archive/index.json');
     const n=edits.length,p=plans.length;
     assert.deepEqual(await publicRows(reviewIndex),[]);
@@ -600,13 +612,14 @@ try {
     assert.deepEqual(await read('archive/index.json'),archive);
     const photo=photos().at(-1);
     assert.ok(photo.caption.includes(row.advice));
-    const [heart,link]=photo.markup.inline_keyboard[0];
+    const [[heart,buy],[link]]=photo.markup.inline_keyboard;
+    assert.equal(buy.callback_data,'buy:'+row.id);
     await cb(heart.callback_data,{actor:'123'});
     assert.equal((await publicRows(reviewIndex))[0].liked,false);
     await cb(heart.callback_data);
     await cb(heart.callback_data);
     assert.equal((await publicRows(reviewIndex))[0].liked,true);
-    const ticket=new URLSearchParams(new URL(link.url).hash.slice(1)).get('hearts');
+    const ticket=new URLSearchParams(new URL(link.url).hash.slice(1)).get('reviews');
     assert.ok(ticket&&!JSON.stringify(row).includes(ticket));
     const patch=async(token,data)=>fetch(new URL('api/purchases/'+row.id+'/like',base),{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data)});
     for(const key of [publisher,bridge,'bad',ticket+'a',(await grant()).token])assert.equal((await patch(key,{liked:false})).status,401);
@@ -708,14 +721,15 @@ try {
     assert.equal(stored.status, 200);
     const clean = Buffer.from(await stored.arrayBuffer());
     const meta = await sharp(clean).metadata();
-    assert.equal(meta.width, 80);
-    assert.equal(meta.height, 120);
-    assert.equal(meta.orientation, 6);
+    assert.equal(meta.width, 120);
+    assert.equal(meta.height, 80);
+    assert.equal(meta.orientation, undefined);
     assert.ok(!clean.includes(Buffer.from('private camera')));
-    assert.deepEqual(
-      await sharp(clean).raw().toBuffer(),
-      await sharp(garmentBytes).raw().toBuffer(),
-    );
+    const pixels=await sharp(clean).raw().toBuffer();
+    assert.ok(pixels.subarray(0,3).every(n=>n>=248));
+    const center=(40*120+60)*3;
+    assert.ok(pixels[center+2]>200 && pixels[center]<70);
+    assert.ok(!cutouts.at(-1).includes(Buffer.from('private camera')));
     assert.equal(
       (await fetch(new URL('internal/telegram-uploads.json', base))).status,
       404,
@@ -881,6 +895,114 @@ try {
       (await (await fetch(new URL('today.json', base))).json()).date,
       iso,
     );
+  });
+  await test('buy: authenticated, single catalog commit across site and bot, original only, no extra fitting', async () => {
+    const [row]=await publicRows(reviewIndex);
+    const key='wardrobe/catalog.json';
+    const before=await read(key);
+    const plansBefore=plans.length,editsBefore=edits.length;
+    const original=Buffer.from(await (await bucket.get(row.original)).arrayBuffer());
+    const button='buy:'+row.id;
+    const endpoint='api/purchases/'+row.id+'/buy';
+    await update('בגדים שאהבתי');
+    const gallery=sent.at(-1).reply_markup.inline_keyboard[0][0];
+    const ticket=new URLSearchParams(new URL(gallery.url).hash.slice(1)).get('reviews');
+    const old=await signTicket('hearts.'+(Date.now()+20000),publisher);
+    const expired=await signTicket('reviews.'+(Date.now()-1),publisher);
+    const start=cutouts.length;
+    for (const token of [bridge,old,expired,'bad',publisher,admin,(await grant()).token])
+      await post(endpoint,'{}',token,401);
+    await post(endpoint,'{"category":"coats"}',ticket,400);
+    await post(endpoint,'{"image":"spoof"}',ticket,400);
+    await post('api/items','{}',ticket,401);
+    await cb(button,{actor:'123'});
+    assert.equal(cutouts.length,start);
+    assert.equal((await publicRows('health')).backgroundRemovalConfigured,true);
+    failCutout=true;
+    try {
+      await post(endpoint,'{}',ticket,502);
+      await cb(button);
+      assert.match(sent.at(-1).text,/ניקוי הרקע נכשל/);
+    } finally { failCutout=false; }
+    assert.deepEqual(await read(key),before);
+    assert.ok(!(await publicRows(reviewIndex))[0].itemId);
+    const [result]=await Promise.all([post(endpoint,'{}',ticket),cb(button),cb(button)]);
+    const updated=await read(key);
+    assert.equal(updated.items.length,before.items.length+1);
+    const item=updated.items.at(-1);
+    assert.equal(item.category,'sweaters');
+    assert.equal(item.description,row.garment);
+    assert.equal(item.available,true);
+    assert.equal(item.id,result.itemId);
+    assert.ok(Date.parse(result.purchasedAt));
+    const [saved]=await publicRows(reviewIndex);
+    assert.equal(saved.itemId,result.itemId);
+    assert.equal(saved.liked,row.liked);
+    assert.equal(saved.verdict,row.verdict);
+    assert.ok(cutouts.slice(start).every(bytes=>bytes.equals(original)));
+    assert.notDeepEqual(Buffer.from(await (await bucket.get(item.image)).arrayBuffer()),original);
+    assert.equal((await bucket.list({prefix:'wardrobe/sweaters/'})).objects.length,3);
+    const count=cutouts.length;
+    await cb('heart:'+row.id+':1');
+    assert.equal(sent.at(-1).reply_markup.inline_keyboard[0][1].text,'✓ קניתי');
+    await cb(button);
+    assert.deepEqual(await post(endpoint,'{}',ticket),result);
+    assert.equal(cutouts.length,count);
+    assert.deepEqual(await read(key),updated);
+    assert.equal(edits.length,editsBefore);
+    assert.equal(plans.length,plansBefore);
+    await cb('yes:'+item.id);
+    assert.equal(await bucket.head(item.image),null);
+    await cb(button);
+    assert.equal((await read(key)).items.length,before.items.length);
+    assert.equal((await publicRows(reviewIndex))[0].itemId,item.id);
+  });
+  await test('legacy review: unknown category requires a choice, shorts route, eviction preserves the closet',async()=>{
+    const row=(await publicRows(reviewIndex))[1];
+    row.garment='דגם כחול';
+    const id=row.id,key='wardrobe/catalog.json';
+    await put(reviewIndex,[row]);
+    await bucket.put(row.original,garmentBytes);
+    await cb('buy:'+id);
+    const choice=sent.at(-1).reply_markup.inline_keyboard.flat().find(x=>x.text==='מכנסיים קצרים');
+    assert.equal(choice.callback_data,'buy:'+id+':shorts');
+    await cb(choice.callback_data);
+    const item=(await read(key)).items.at(-1);
+    assert.equal(item.category,'pants');
+    assert.equal(item.shorts,true);
+    await put(reviewIndex,[]);
+    await bucket.delete(row.original);
+    assert.ok(await bucket.head(item.image));
+    const before=await read(key);
+    await cb('buy:'+id);
+    assert.match(sent.at(-1).text,/לא זמין/);
+    assert.deepEqual(await read(key),before);
+  });
+  await test('Telegram upload: failed foreground service keeps original private and allows retry',async()=>{
+    const key='wardrobe/catalog.json';
+    const before=await read(key);
+    await update('',{photoId:'retry',sourceMessage:'73'});
+    const button=(await openMenu())[0].callback_data;
+    failCutout=true;
+    try { await cb(button); } finally { failCutout=false; }
+    assert.deepEqual(await read(key),before);
+    assert.match(sent.at(-1).text,/ניקוי הרקע נכשל/);
+    await cb(button);
+    assert.equal((await read(key)).items.length,before.items.length+1);
+  });
+  await test('two looks: numbering failure before send falls back to separate photos with matching controls',async()=>{
+    const ticket=await grant(),two=form(ticket.batch);
+    const images=two.getAll('image').slice(0,2);
+    two.delete('image');two.delete('label');
+    images.forEach((image,i)=>{two.append('image',image);two.append('label','לוק '+(i+1))});
+    const count=albums().length;
+    failAlbum=true;
+    try { await post('api/looks',two,ticket.token,201); }finally{failAlbum=false}
+    assert.equal(albums().length,count);
+    for(const [i,photo] of photos().slice(-2).entries()){
+      assert.equal(photo.caption,(i+1)+'. לוק '+(i+1));
+      assert.equal(photo.markup.inline_keyboard[0].at(-1).callback_data,'s:'+ticket.batch+':'+(i+1));
+    }
   });
   await test('old alternatives removed, chosen kept 18 months, ratings and preferences intact', async () => {
     const oldDate = (months) => {

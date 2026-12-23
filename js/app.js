@@ -214,16 +214,25 @@ async function loadChoice() {
 }
 
 async function loadSource(source) {
+  const revision = source.revision = (source.revision || 0) + 1;
   source.failed = false;
   if (source === sourceForPage()) display();
   try {
     const data = await readJson(mediaRoot + source.path);
+    if (revision !== source.revision) return;
+    if (source === sources.items) {
+      if (!Array.isArray(data?.items)) throw Error('Invalid catalog');
+      const panel = $('#items');
+      panel.replaceChildren();
+      delete panel.dataset.ready;
+    }
     source.data = source.parse(data);
     if (source === sources.looks) {
       for (const date of source.data.keys())
         dates.add(new Option(dateLabel(date), date));
     }
   } catch (error) {
+    if (revision !== source.revision) return;
     source.failed = true;
     console.error(source.path, error);
   }
@@ -362,9 +371,13 @@ function switchView(tab) {
     else button.removeAttribute('aria-current');
   }
   for (const panel of panels) panel.hidden = panel.id !== page;
+  if (page === 'items') return loadSource(sources.items);
   display();
 }
 
+document.addEventListener('wardrobe:changed', () => {
+  if (page === 'items') loadSource(sources.items);
+});
 const preview = $('dialog');
 $('main').addEventListener('click', (event) => {
   const link = event.target.closest('a');
@@ -386,10 +399,11 @@ switchView(
       tab.dataset.page === (requested === 'search' ? 'archive' : requested),
   ) || tabs[0],
 );
-Object.values(sources).forEach(loadSource);
+loadSource(sources.looks);
 loadChoice();
 
 function registerItem(catalog) {
+  sources.items.revision = (sources.items.revision || 0) + 1;
   sources.items.data = catalog;
   const panel = $('#items');
   panel.replaceChildren();

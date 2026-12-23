@@ -1,4 +1,13 @@
 import {
+  indexKey,
+  limit,
+  garmentKinds,
+  reviewKind,
+  readReviews,
+} from './review-index.js';
+import { cleanItemPhoto } from './item-photo.js';
+import { addItem } from './catalog.js';
+import {
   catalogKey,
   readState,
   requireValid,
@@ -20,20 +29,12 @@ import {
 import { claimPaid } from './quota.js';
 import { purchaseAdvice, purchaseFitting } from './prompts/purchase.js';
 
-const indexKey = 'purchases/index.json';
-const limit = 30;
 const decisionNames = {
   buy: 'כדאי לקנות',
   consider: 'כדאי למדוד שוב',
   skip: 'הייתי מוותר',
 };
 const pathFor = (id, kind) => 'purchases/' + id + '/' + kind + '.jpg';
-async function readReviews(bucket) {
-  const obj = await bucket.get(indexKey);
-  const rows = obj ? await obj.json() : [];
-  requireValid(Array.isArray(rows), 503);
-  return { rows, etag: obj?.etag };
-}
 async function changeReviews(bucket, apply) {
   for (let attempt = 0; attempt < 8; attempt++) {
     const { rows, etag } = await readReviews(bucket);
@@ -60,16 +61,55 @@ async function changeReviews(bucket, apply) {
 }
 export async function selectReview(bucket, id, liked) {
   requireValid(typeof liked === 'boolean');
-  return changeReviews(bucket, (rows) => {
+  const review = await changeReviews(bucket, (rows) => {
     const entry = rows.find((x) => x.id === id);
     requireValid(entry, 404);
     entry.liked = liked;
     return entry;
   });
+  return describeReview(review, (await readState(bucket, catalogKey)).value);
+}
+function describeReview(entry, catalog) {
+  return {
+    ...entry,
+    category: reviewKind(entry),
+    ...catalog.purchaseReceipts?.[entry.id],
+  };
+}
+export async function buyReview(env, id, kind) {
+  const bucket = env.WARDROBE_BUCKET;
+  const { rows } = await readReviews(bucket);
+  const entry = rows.slice(0, limit).find((row) => row.id === id);
+  requireValid(entry && entry.original === pathFor(id, 'original'), 404);
+  const current = describeReview(
+    entry,
+    (await readState(bucket, catalogKey)).value,
+  );
+  if (current.itemId) return current;
+  requireValid(
+    !kind || (!current.category && garmentKinds.includes(kind)),
+    400,
+  );
+  const category = current.category || kind;
+  requireValid(category, 422, 'Choose a category');
+  const original = await bucket.get(entry.original);
+  requireValid(original, 404);
+  const source = new File([await original.arrayBuffer()], 'original.jpg', {
+    type: 'image/jpeg',
+  });
+  const file = await cleanItemPhoto(env.WARDROBE_IMAGES, source);
+  const receipt = await addItem(bucket, category, entry.garment, file, {
+    purchaseId: id,
+  });
+  return { ...current, category, ...receipt };
 }
 export async function publicReviews(bucket, key) {
   const rows = (await readReviews(bucket)).rows.slice(0, limit);
-  if (key === indexKey) return json(rows);
+  if (key === indexKey) {
+    if (!rows.length) return json([]);
+    const { value } = await readState(bucket, catalogKey);
+    return json(rows.map((entry) => describeReview(entry, value)));
+  }
   requireValid(
     /^purchases\/[a-f0-9]{24}\/(original|tryon)\.jpg$/.test(key) &&
       rows.some((row) => row.original === key || row.tryon === key),
@@ -95,6 +135,7 @@ const fields = {
     type: 'string',
     enum: [...Object.keys(decisionNames), 'unclear'],
   },
+  category: { type: 'string', enum: [...garmentKinds, 'unclear'] },
   garment: string,
   summary: string,
   advice: string,
@@ -152,6 +193,7 @@ async function analyze(env, source, items, preferences) {
   if (plan.decision === 'unclear') return null;
   requireValid(
     Object.hasOwn(decisionNames, plan.decision) &&
+      garmentKinds.includes(plan.category) &&
       shortText(plan.garment) &&
       plan.garment.length <= 80 &&
       shortText(plan.summary) &&
@@ -169,6 +211,7 @@ async function analyze(env, source, items, preferences) {
   );
   return {
     pieces,
+    category: plan.category,
     garment: plan.garment,
     verdict: decisionNames[plan.decision],
     summary: plan.summary,

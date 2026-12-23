@@ -1,5 +1,9 @@
 # WARDROBELY
 
+## 6.2 - purchases and item photos
+
+Use קניתי from a review in Telegram or the owner gallery to add the original item to the closet. Telegram albums include visible photo numbers. Add the WARDROBE_IMAGES binding before deployment. See [setup and checks](worker/README.md#62---purchases-item-backgrounds-and-telegram-numbers).
+
 ## 6.1 - shopping and try-on
 
 Send a garment to @WardrobelyBot and choose כדאי לי לקנות?. The public gallery at ?view=liked shows the most recent 30 completed reviews, including negative recommendations. The heart records the owner's own choice. See [deployment and access](worker/README.md#61---purchase-checks).

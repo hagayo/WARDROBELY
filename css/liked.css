@@ -144,7 +144,7 @@
     border-radius: 14px;
   }
   .review-tile .review-heading {
-    padding: 2px 9px 0 0;
+    padding: 10px 9px 4px;
     gap: 0;
     font-size: 15px;
   }
@@ -172,4 +172,34 @@
   .review-toggle img {
     height: 70px;
   }
+}
+.review-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 3px 6px;
+}
+.review-buy {
+  color: var(--pine);
+  font-size: 15px;
+  font-weight: 600;
+  border: none;
+  padding-inline: 10px;
+}
+.review-buy:hover:not(:disabled) {
+  background: #edf4ee;
+}
+.review-copy .review-buy {
+  margin-top: 16px;
+  background: var(--pine);
+  color: white;
+  padding-inline: 22px;
+}
+.review-buy:disabled {
+  cursor: default;
+  background: #edf4ee;
+  color: var(--pine);
+}
+.review-buy[aria-busy='true'] {
+  cursor: progress;
 }

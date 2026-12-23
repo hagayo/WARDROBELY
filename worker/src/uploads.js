@@ -1,3 +1,5 @@
+import { garmentNames } from './review-index.js';
+import { cleanItemPhoto } from './item-photo.js';
 import { checkPurchase } from './purchase-bot.js';
 import { digest, localDate, changeRecords } from './core.js';
 import { addItem } from './catalog.js';
@@ -14,15 +16,6 @@ import {
 
 // Only the private owner can reach this flow. Keep references out of the public
 // catalog, and wait for an explicit category choice before downloading a file.
-const garmentNames = {
-  shirts: 'חולצה',
-  sweaters: 'סוודר',
-  pants: 'מכנסיים ארוכים',
-  shorts: 'מכנסיים קצרים',
-  coats: 'מעיל',
-  shoes: 'נעליים',
-  accessories: 'אביזרים',
-};
 const uploadHint =
   'שלח תמונה של פריט, לוק שלם או תמונת השראה. לשמירת הרזולוציה המקורית שלח קובץ JPG עד 12MB.';
 const uploadLedger = 'internal/telegram-uploads.json';
@@ -39,7 +32,7 @@ function uploadMenu(id, mode) {
   const back = [pick('back', 'חזרה'), cancel];
   if (mode === 'mine')
     return {
-      text: 'איך לפרסם את התמונה באתר הציבורי?',
+      text: 'בחר קטגוריה לפרסום באתר. הרקע ינוקה אוטומטית בצילום של פריט בודד.',
       reply_markup: {
         inline_keyboard: [
           [pick('shirts'), pick('sweaters')],
@@ -215,7 +208,10 @@ async function acceptUpload(env, u, id, kind, ack) {
         }
       }
     } else {
-      await addItem(bucket, kind, garmentNames[kind], file, id);
+      const cleaned = await cleanItemPhoto(env.WARDROBE_IMAGES, file);
+      await addItem(bucket, kind, garmentNames[kind], cleaned, {
+        uploadId: id,
+      });
     }
   } catch (error) {
     const invalid = error.status === 413 || error.status === 415;
@@ -226,6 +222,11 @@ async function acceptUpload(env, u, id, kind, ack) {
       else delete row.busy;
       return true;
     });
+    if (
+      kind !== 'look' &&
+      (error.status === 502 || (error.status === 503 && !env.WARDROBE_IMAGES))
+    )
+      return say(env, 'ניקוי הרקע נכשל. הפריט לא נוסף. נסה שוב באותו כפתור.');
     if (invalid)
       return finish(
         error.status === 413
