@@ -92,7 +92,7 @@ async function exercise(browser, width) {
   });
   await page.goto(site);
   const nav = page.locator('nav button');
-  const labels = ['הלוק היומי', 'לוק לפי תאריך', 'הפריטים שלי', 'השראות'];
+  const labels = ['הלוק היומי', 'לוק לפי תאריך', 'הפריטים שלי', 'השראות', 'מזוודה', 'בגדים שאהבתי'];
   assert.deepEqual(
     (await nav.allTextContents()).map((x) => x.trim()),
     labels,
@@ -106,7 +106,7 @@ async function exercise(browser, width) {
           return (
             r.x >= 0 &&
             r.right <= innerWidth + 0.5 &&
-            (!prev || (r.top === prev.top && r.right <= prev.left + 0.5))
+            (!prev || r.top >= prev.bottom || (r.top === prev.top && r.right <= prev.left + 0.5))
           );
         }),
       ),
@@ -121,7 +121,7 @@ async function exercise(browser, width) {
   await page.locator('#today img').first().waitFor();
   await compact('nav button');
   await nav.nth(1).click();
-  await page.locator('main select').selectOption('2025-10-05');
+  await page.locator('.tools select').selectOption('2025-10-05');
   assert.equal(await page.locator('#archive img').count(), 1);
   assert.match(
     await page.locator('#archive img').getAttribute('src'),
@@ -176,7 +176,7 @@ async function exercise(browser, width) {
     );
   } else assert.equal(metrics[0], metrics[1]);
   await nav.nth(1).click();
-  assert.equal(await page.locator('main select').inputValue(), '2025-10-05');
+  assert.equal(await page.locator('.tools select').inputValue(), '2025-10-05');
   fail = true;
   await nav.nth(3).click();
   const retry = page.getByRole('button', { name: 'ניסיון חוזר' });

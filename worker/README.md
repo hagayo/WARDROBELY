@@ -1,6 +1,6 @@
 # Wardrobely R2 API
 
-Deploy src/index.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
+For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
 ## Routes
 
@@ -39,7 +39,7 @@ node -e "process.stdout.write(require('node:crypto').randomBytes(32).toString('h
 ```
 
 3. Preserve the bucket and both existing secrets. Set TELEGRAM_BOT_TOKEN to the BotFather token, TELEGRAM_CHAT_ID to the owner's numeric private chat ID, and TELEGRAM_MAKE_TOKEN to the new secret without a prefix. Set OPENAI_API_KEY only to enable paid look requests.
-4. Replace the Worker module with src/index.js, deploy and inspect /health. Check version, ready status, adminConfigured, publisherConfigured, makeConfigured, telegramConfigured and optionally onDemandConfigured. These flags check configuration locally and do not exercise external services.
+4. Replace the Worker module with dist/worker.js, deploy and inspect /health. Check version, ready status, adminConfigured, publisherConfigured, makeConfigured, telegramConfigured and optionally onDemandConfigured. These flags check configuration locally and do not exercise external services.
 5. In WARDROBELY-TELEGRAM-AGENT, keep Telegram Watch Updates as the only trigger. Configure the HTTP module with its own API key connection. Header name Authorization, value Bearer followed by a space and TELEGRAM_MAKE_TOKEN. Restrict the allowed origin to https://wardrobely-worker.hagayo.workers.dev with no path. Keep redirects off, POST /api/telegram, URL encoded body and 300 second timeout. Save and activate. Never put the secret in a mapped field or reuse the publication credential.
 6. Send /start and היום. Verify each multi-look batch appears as one native Telegram album with a single numbered heart row below it. Choose an outfit. Refresh the website to see the selection. A Telegram message beginning with לוק: and non-empty instructions starts a paid request. Do not use it as a connectivity test.
 
@@ -86,3 +86,16 @@ Make changes or new credentials are needed. Weather/geocoding and packing
 are done in the browser; only the existing public catalog read uses the Worker.
 No trip details are stored by Wardrobely and no paid request slot is used.
 See [the feature design](../docs/suitcase-5.9.md).
+
+## 6.0
+Edit the ES modules under src/. Model instructions for wardrobe looks and inspirations live in src/prompts/. The scheduled ChatGPT prompt is still managed separately in daily-task.he.md. Telegram transport, upload flow, delivery, catalog, archive, grants, quota and model requests are separate modules. Wrangler starts at src/index.js. For a manual dashboard deployment run npm install and npm test in worker/ and copy the entire generated dist/worker.js as one file. Don't edit the bundle by hand.
+
+## 6.1 - purchase checks
+
+Paste **worker/dist/worker.js** into the existing Cloudflare Worker and deploy. Keep all existing bindings and secrets. Check /health for wardrobely-6.1. The existing Make bridge forwards the same photo and callback fields. No migration or daily task change is needed. Send /start to refresh a cached Telegram keyboard.
+
+In the owner's private chat, send a photo or JPEG and select כדאי לי לקנות?. A valid candidate uses one slot from the existing 30-request monthly quota (one analysis and one image edit). An unclear image stops before editing. Failed paid attempts still count. An upload ID can be claimed only once. Telegram and API failures do not trigger a second paid call. A failure after publication leaves the review available in the gallery.
+
+GET /purchases/index.json returns at most 30 completed reviews, newest first, independent of verdict and like state. Each has id, createdAt, garment, verdict, summary, advice, original, tryon and liked. JPEGs are public only when indexed. A conditional index update publishes the pair and retires the oldest pair. Source images use the existing JPEG metadata filter. Eviction cleanup is best-effort. These reviews never modify the catalog, daily archive or inspiration library.
+
+The heart can be set directly in Telegram. The verified private bot also issues a gallery link with a scoped bearer grant for 10 minutes in its fragment. Do not forward it. The gallery clears the fragment, holds the grant in memory only, and can PATCH /api/purchases/{id}/like with a boolean liked. A fresh public visit has read access only and links to the private bot for editing. The signing key never leaves the Worker. A heart grant cannot publish a look or change the catalog. Purchased status is reserved for a future version.

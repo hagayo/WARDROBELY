@@ -7,7 +7,7 @@ const owner = randomUUID(),
   publisher = randomUUID();
 const worker = new Miniflare({
   modules: true,
-  scriptPath: fileURLToPath(new URL('./src/index.js', import.meta.url)),
+  scriptPath: fileURLToPath(new URL('./dist/worker.js', import.meta.url)),
   compatibilityDate: '2026-06-01',
   bindings: { WARDROBE_ADMIN_TOKEN: owner, LOOK_PUBLISH_TOKEN: publisher },
   r2Buckets: ['WARDROBE_BUCKET'],
@@ -33,7 +33,7 @@ try {
   const bucket = await worker.getR2Bucket('WARDROBE_BUCKET');
   await bucket.put('wardrobe/catalog.json', '{"version":1,"items":[]}');
   await bucket.put('archive/index.json', '[]');
-  assert.equal((await call('health', 200)).version, 'wardrobely-5.9');
+  assert.equal((await call('health', 200)).version, 'wardrobely-6.1');
   for (const kind of ['originals', 'tryons']) {
     const folder = 'inspirations/' + kind + '/';
     const index = folder + 'index.json';

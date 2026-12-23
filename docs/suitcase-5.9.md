@@ -1,5 +1,8 @@
 # Wardrobely 5.9 - Trip suitcase planner
 
+## 6.0 update
+City lookup runs automatically on submit. Only ambiguous matches require selecting a result. The itinerary is recalculated when dates or stays change.
+
 ## Product and boundaries
 - A fifth SPA tab, מזוודה, accessible directly via ?view=suitcase. Telegram displays a keyboard shortcut which replies with a link to the same tab. No new Make scenario, secret, paid AI calls, image generation, cron, or Cloudflare API route.
 - One start date in the Israel calendar (today or later, up to two years ahead), then an ordered list of 1–12 city/country stops; each has a positive whole number of days. Total trip 1–90 days. A stop's first and last dates are inclusive; the next stop begins the following calendar date. Repeated cities are allowed and treated as separate visits. Travel days are included in the relevant stop; no flight or hotel times are inferred.

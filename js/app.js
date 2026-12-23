@@ -142,7 +142,7 @@ const sources = {
 };
 
 function sourceForPage() {
-  if (page === 'inspirations' || page === 'suitcase') return null;
+  if (['liked','inspirations','suitcase'].includes(page)) return null;
   return page === 'items' ? sources.items : sources.looks;
 }
 
@@ -161,6 +161,7 @@ function display() {
   $('time').hidden = page !== 'today';
   $('#modes').hidden = page !== 'inspirations';
   $('.tools > label').hidden = page !== 'archive' || !ready;
+  if (page === 'liked') { statusLine.hidden=true; return likedGallery.show(mediaRoot); }
   if (page === 'inspirations') return showInspirations();
   if (page === 'suitcase') {
     statusLine.hidden = true;
