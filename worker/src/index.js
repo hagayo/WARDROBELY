@@ -605,7 +605,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-5.8',
+        version: 'wardrobely-5.9',
         itemGrants: 'item-v1',
         monthlyRequestLimit,
         telegramConfigured: botReady(env),
@@ -738,11 +738,13 @@ const site = 'https://hagayo.github.io/WARDROBELY/';
 const todayButton = '👔 הלוקים של היום',
   newButton = '✨ לוק חדש',
   addButton = '📷 הוספת פריט',
-  closetButton = '👕 הארון שלי';
+  closetButton = '👕 הארון שלי',
+  suitcaseButton = '🧳 מזוודה';
 const menu = {
   keyboard: [
     [todayButton, newButton],
     [addButton, closetButton],
+    [suitcaseButton],
   ],
   resize_keyboard: true,
   is_persistent: true,
@@ -1529,6 +1531,10 @@ async function telegramUpdate(env, u) {
         if (count !== entries.reduce((s, x) => s + x.outfits.length, 0))
           await say(env, 'חלק מהתמונות לא נשלחו. אפשר לנסות שוב עם ״היום״');
       }
+    } else if (text === suitcaseButton || text === 'מזוודה') {
+      await say(env, 'תכנן מזוודה לפי יעדים ומזג האוויר', {
+        inline_keyboard: [[{ text: '🧳 תכנון מזוודה', url: site + '?view=suitcase' }]],
+      });
     } else if (text === closetButton) await closet(env);
     else if (text === addButton) await say(env, uploadHint);
     else if (/^לוק\s*:\s*\S/u.test(text))
@@ -1539,7 +1545,7 @@ async function telegramUpdate(env, u) {
         'שלח ״לוק:״ ואחריו הבקשה. לדוגמה, לוק: ארוחת ערב חגיגית. יצירת שלושה לוקים כרוכה בתשלום.',
       );
     else
-      await say(env, 'אפשר לכתוב ״היום״ או ״לוק:״ ואחריו בקשה ליצירה בתשלום.');
+      await say(env, 'אפשר לכתוב ״היום״, ״מזוודה״ או ״לוק:״ ואחריו בקשה ליצירה בתשלום.');
     return json({ ok: true });
   } catch {
     await say(env, 'הפעולה לא הושלמה. בדוק את המצב לפני ניסיון נוסף.').catch(

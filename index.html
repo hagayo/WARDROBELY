@@ -4,9 +4,10 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>WARDROBELY</title>
-    <link rel="stylesheet" href="css/style.css?v=inspiration-1" />
-    <script defer src="js/app.js?v=accessories-1"></script>
+    <link rel="stylesheet" href="css/style.css?v=suitcase-5.9" />
+    <script defer src="js/app.js?v=suitcase-5.9"></script>
     <script defer src="js/upload.js?v=r2-5.1"></script>
+    <script type="module" src="js/suitcase.mjs?v=5.9"></script>
   </head>
   <body>
     <header>
@@ -28,6 +29,7 @@
         >
           השראות
         </button>
+        <button type="button" aria-controls="suitcase" data-page="suitcase">מזוודה</button>
       </nav>
     </header>
     <main>
@@ -55,6 +57,33 @@
       <div id="archive" hidden></div>
       <div id="items" hidden></div>
       <div id="inspirations" hidden></div>
+      <div id="suitcase" hidden>
+        <form id="tripForm">
+          <div class="trip-top">
+            <label for="tripStart">תאריך יציאה
+              <input id="tripStart" type="date" required />
+            </label>
+            <label for="tripLaundry">כביסה במהלך הטיול
+              <select id="tripLaundry">
+                <option value="0">ללא כביסה</option>
+                <option value="3">כל 3 ימים</option>
+                <option value="5">כל 5 ימים</option>
+                <option value="7">כל 7 ימים</option>
+                <option value="10">כל 10 ימים</option>
+                <option value="14">כל 14 ימים</option>
+              </select>
+            </label>
+          </div>
+          <div id="tripStops"></div>
+          <div class="trip-actions">
+            <button type="button" id="tripAdd">＋ הוספת יעד</button>
+            <output id="tripTotal" aria-live="polite"></output>
+            <button id="tripGenerate" type="submit">הכנת המזוודה</button>
+          </div>
+          <p id="tripStatus" role="status" aria-live="polite" hidden></p>
+        </form>
+        <div id="tripResult" hidden></div>
+      </div>
       <dialog aria-label="תמונה מוגדלת"><img alt="" /></dialog>
     </main>
     <dialog id="upload" aria-labelledby="uploadTitle">

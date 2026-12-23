@@ -76,3 +76,13 @@ The private source photograph stays in ChatGPT. Only inspected, isolated product
 ### 5.8 release notes
 
 No new secrets, cron jobs, Make mapping, or public data schema changes. Existing ratings and selection callbacks continue to work. For the subscription-based task, use the updated `daily-task.he.md` prompt separately; changing this file does not update the live ChatGPT task.
+
+### 5.9 suitcase planner
+
+The new menu button 🧳 מזוודה and text מזוודה return an inline URL button to
+the static SPA's ?view=suitcase. Deploy the 5.9 website before or at the same
+time as the Worker; otherwise the old website opens its default tab. No
+Make changes or new credentials are needed. Weather/geocoding and packing
+are done in the browser; only the existing public catalog read uses the Worker.
+No trip details are stored by Wardrobely and no paid request slot is used.
+See [the feature design](../docs/suitcase-5.9.md).

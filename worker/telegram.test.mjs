@@ -258,9 +258,20 @@ try {
     await update('היום');
     assert.match(sent.pop().text, /עדיין/);
     await update('/start');
-    assert.equal(sent.pop().reply_markup.keyboard.flat().length, 4);
+    assert.equal(sent.pop().reply_markup.keyboard.flat().length, 5);
     await update('✨ לוק חדש');
     assert.equal(plans.length, 0);
+    await update('מזוודה', { user: '123' });
+    const before = sent.length;
+    await update('🧳 מזוודה');
+    assert.equal(sent.length, before + 1);
+    assert.equal(sent.at(-1).reply_markup.inline_keyboard[0][0].url,
+      'https://hagayo.github.io/WARDROBELY/?view=suitcase');
+    await update('מזוודה');
+    assert.equal(sent.at(-1).reply_markup.inline_keyboard[0][0].url,
+      'https://hagayo.github.io/WARDROBELY/?view=suitcase');
+    assert.equal(plans.length, 0);
+    assert.equal(edits.length, 0);
   });
   const a = await grant(),
     b = await grant();

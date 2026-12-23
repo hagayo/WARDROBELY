@@ -22,7 +22,7 @@ function dateLabel(date) {
 }
 function selectLook(value) {
   chosen = value;
-  for (const button of document.querySelectorAll('article button')) {
+  for (const button of document.querySelectorAll('#today article button')) {
     const active = button.value === chosen;
     button.setAttribute('aria-pressed', String(active));
     button.textContent = active ? '✓ הבחירה שלי' : 'בחירת הלוק';
@@ -142,7 +142,7 @@ const sources = {
 };
 
 function sourceForPage() {
-  if (page === 'inspirations') return null;
+  if (page === 'inspirations' || page === 'suitcase') return null;
   return page === 'items' ? sources.items : sources.looks;
 }
 
@@ -160,8 +160,12 @@ function display() {
   const ready = Boolean(source?.data);
   $('time').hidden = page !== 'today';
   $('#modes').hidden = page !== 'inspirations';
-  $('label').hidden = page !== 'archive' || !ready;
+  $('.tools > label').hidden = page !== 'archive' || !ready;
   if (page === 'inspirations') return showInspirations();
+  if (page === 'suitcase') {
+    statusLine.hidden = true;
+    return;
+  }
   if (!ready) {
     statusLine.hidden = false;
     statusLine.textContent = 'טוען…';
@@ -363,7 +367,7 @@ function switchView(tab) {
 const preview = $('dialog');
 $('main').addEventListener('click', (event) => {
   const link = event.target.closest('a');
-  if (!link || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  if (!link?.querySelector('img') || event.ctrlKey || event.metaKey || event.shiftKey) return;
   event.preventDefault();
   const image = preview.querySelector('img');
   image.src = link.href;

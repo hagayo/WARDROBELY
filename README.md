@@ -1,5 +1,13 @@
 # WARDROBELY
 
+## Version 5.9 - suitcase planner
+
+The site has a personal trip planner at `?view=suitcase` (country, city, start date, ordered stays and a shared packing recommendation). It reads the current R2 wardrobe via the Worker and queries Open-Meteo directly in the browser. See [feature design and constraints](docs/suitcase-5.9.md). No additional secrets or paid generation. The Telegram shortcut requires Worker 5.9.
+
+Test from repository root: `node --test tests/trip-planner.test.mjs`. For browser tests install Playwright locally (`npm install --no-save --package-lock=false playwright`, `npx playwright install chromium`), then run `node --test tests/suitcase.browser.test.cjs`. Set CHROMIUM_PATH if using an existing Chromium binary. Existing Worker tests: `cd worker`, `npm install`, `npm test`.
+
+The notes below describe the original GitHub-storage prototype; current dynamic data lives in R2.
+
 ## Daily personal wardrobe site
 
 Daily target at 07:00 Israel time: three outfits based on the weather and the day's activities.

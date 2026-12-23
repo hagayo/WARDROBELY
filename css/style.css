@@ -432,3 +432,137 @@ dialog img {
 #access {
   width: 100%;
 }
+
+/* Suitcase planner: compact editable itinerary, then the actual wardrobe. */
+#suitcase {
+  max-width: 1040px;
+  margin: clamp(16px, 3vw, 36px) auto 0;
+  min-width: 0;
+}
+#tripForm {
+  display: grid;
+  gap: 14px;
+  padding: clamp(12px, 2vw, 22px);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  background: white;
+}
+.trip-top {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+#suitcase label {
+  display: grid;
+  justify-content: stretch;
+  text-align: start;
+  gap: 5px;
+  font-size: 14px;
+  font-weight: 600;
+}
+#suitcase input, #suitcase select {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 9px;
+  font-size: 16px;
+  font-weight: normal;
+}
+#tripStart { direction: ltr; text-align: start; }
+#tripStops { display: grid; gap: 10px; }
+.trip-stop {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.65fr) minmax(75px, .35fr) 44px;
+  align-items: start;
+  gap: 8px;
+  padding-top: 12px;
+  border-top: 1px solid var(--line);
+}
+.trip-city { min-width: 0; display: grid; gap: 4px; }
+.city-search { display: flex; gap: 5px; min-width: 0; }
+.city-search input { flex: 1 1 0; width: 0 !important; }
+.city-search button { padding-inline: 10px; flex: 0 0 auto; font-size: 14px; }
+.city-status:empty { display: none; }
+.city-status, .trip-range { font-size: 13px; color: #52675d; overflow-wrap: anywhere; }
+.trip-range { grid-column: 1 / -1; }
+.trip-remove {
+  font-size: 24px;
+  padding: 0;
+  margin-top: 24px;
+  line-height: 1;
+}
+#suitcase button:disabled { opacity: .5; cursor: default; }
+.trip-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+#tripTotal { margin-inline-start: auto; font-size: 14px; }
+#tripGenerate { background: var(--pine); color: white; font-weight: 600; }
+#tripStatus { text-align: start; margin: 0; }
+.trip-error { color: #9c3028 !important; }
+#tripResult { margin-top: 22px; scroll-margin-top: 16px; }
+#tripResult h2 { justify-content: flex-start; margin: 18px 0 10px; }
+.trip-summary { text-align: start; margin: 0 0 14px; font-size: 15px; }
+.trip-weather {
+  display: grid;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  background: white;
+}
+.trip-weather-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 4px 12px;
+  padding: 12px 14px;
+}
+.trip-weather-row + .trip-weather-row { border-top: 1px solid var(--line); }
+.trip-weather-row > span { font-size: 14px; }
+.trip-weather-detail { color: #52675d; }
+.trip-temperatures { font-weight: 600; }
+.trip-note { text-align: start; font-size: 13px; color: #52675d; margin: 8px 0; }
+.trip-attribution { display: inline; width: auto; color: inherit; cursor: pointer; text-decoration: underline; }
+.trip-items {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(138px, 100%), 1fr));
+  gap: 12px;
+}
+.trip-item {
+  display: grid;
+  grid-template-rows: auto auto 1fr;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px;
+  background: white;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+}
+.trip-item img { background: white; aspect-ratio: 4 / 5; padding: 4px; }
+.trip-item strong { font-size: 14px; }
+.trip-item span { font-size: 13px; overflow-wrap: anywhere; }
+.trip-missing { list-style: none; padding: 0; margin: 0; }
+.trip-missing li { padding: 9px 0; border-bottom: 1px solid var(--line); display: grid; gap: 2px; }
+.trip-missing li span { font-size: 13px; color: #52675d; }
+@media (max-width: 1100px) and (min-width: 861px) {
+  nav { gap: 15px; }
+  nav button { font-size: 15px; }
+}
+@media (max-width: 600px) {
+  nav { gap: 4px; }
+  nav button { font-size: clamp(11px, 3.2vw, 15px); }
+  .trip-stop { grid-template-columns: minmax(0, 1fr) minmax(0, .6fr) 40px; }
+  .trip-country { grid-column: 1 / -1; grid-row: 1; }
+  .trip-city { grid-column: 1 / 2; grid-row: 2; }
+  .trip-days { grid-column: 2; grid-row: 2; }
+  .trip-remove { grid-column: 3; grid-row: 2; }
+  .trip-range { grid-row: 3; }
+  .trip-actions { display: grid; grid-template-columns: 1fr auto; }
+  #tripGenerate { grid-column: 1 / -1; }
+  .trip-weather-row { grid-template-columns: 1fr; gap: 3px; }
+}
+@media (max-width: 360px) {
+  .trip-top { grid-template-columns: 1fr; }
+  .trip-stop { grid-template-columns: minmax(0, 1fr) 44px; }
+  .trip-city { grid-column: 1 / -1; }
+  .trip-days { grid-column: 1; grid-row: 3; }
+  .trip-remove { grid-column: 2; grid-row: 3; }
+  .trip-range { grid-row: 4; }
+}
+@media (max-width: 310px) {
+  nav button { flex-basis: 32%; }
+}
