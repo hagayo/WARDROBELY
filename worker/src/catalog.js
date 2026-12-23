@@ -10,6 +10,8 @@ import {
   jpeg,
   createImage,
 } from './core.js';
+import { cleanItemPhoto } from './item-photo.js';
+import { readReviews, limit } from './review-index.js';
 import { ticketLifetime } from './grants.js';
 
 // Bootstrap from the existing catalog. Legacy UUIDs and Telegram hashes
@@ -26,7 +28,13 @@ function lastItemNumber(catalog, category) {
   return last;
 }
 
-async function addItem(bucket, kind, description, file, uploadId, grant) {
+async function addItem(
+  bucket,
+  kind,
+  description,
+  file,
+  { uploadId, grant, purchaseId } = {},
+) {
   const category = kind === 'shorts' ? 'pants' : kind;
   requireValid(categories.has(category));
   description = description || kind;
@@ -51,6 +59,25 @@ async function addItem(bucket, kind, description, file, uploadId, grant) {
     const state = await readState(bucket, catalogKey);
     const catalog = state.value;
     requireValid(Array.isArray(catalog.items), 503, 'Invalid catalog');
+    if (purchaseId) {
+      // Store the receipt in the SAME conditional write as the item. A retry
+      // after deletion must never bring an old purchase back into the closet.
+      const existing = catalog.purchaseReceipts?.[purchaseId];
+      if (existing) {
+        if (pending && pending.id !== existing.itemId)
+          await bucket.delete(pending.image);
+        return existing;
+      }
+      const { rows } = await readReviews(bucket);
+      const active = new Set(rows.slice(0, limit).map((row) => row.id));
+      if (!active.has(purchaseId)) {
+        if (pending) await bucket.delete(pending.image);
+        throw json({ error: 'Review expired' }, 404);
+      }
+      catalog.purchaseReceipts ??= {};
+      for (const id of Object.keys(catalog.purchaseReceipts))
+        if (!active.has(id)) delete catalog.purchaseReceipts[id];
+    }
     if (grant && grant.expires <= (catalog.revokedItemGrantsThrough ?? 0)) {
       if (pending) await bucket.delete(pending.image);
       throw json({ error: 'Catalog deletion. Recheck and renew grant.' }, 409);
@@ -98,8 +125,15 @@ async function addItem(bucket, kind, description, file, uploadId, grant) {
     }
     // Keep our claim across unrelated conditional-write conflicts.
     catalog.items.push(pending);
+    if (purchaseId)
+      catalog.purchaseReceipts[purchaseId] = {
+        itemId: pending.id,
+        category: kind,
+        purchasedAt: new Date().toISOString(),
+      };
     try {
       await saveState(bucket, catalogKey, state);
+      if (purchaseId) return catalog.purchaseReceipts[purchaseId];
       if (grant) return json({ id: pending.id, created: true }, 201);
       return json({ id: pending.id, catalog }, 201);
     } catch (error) {
@@ -111,7 +145,7 @@ async function addItem(bucket, kind, description, file, uploadId, grant) {
   throw json({ error: 'Catalog busy. Retry upload.' }, 409);
 }
 
-async function itemAction(request, bucket, id, grant) {
+async function itemAction(request, bucket, id, grant, images) {
   if (!id) {
     const form = await request.formData();
     if (grant) {
@@ -122,14 +156,16 @@ async function itemAction(request, bucket, id, grant) {
           form.has('image'),
       );
     }
-    return addItem(
-      bucket,
-      form.get('category'),
-      form.get('description'),
-      form.get('image'),
-      undefined,
-      grant,
-    );
+    const kind = form.get('category');
+    requireValid(kind === 'shorts' || categories.has(kind));
+    // Signed imports commit to the exact already-cleaned bytes. The admin
+    // browser also supplies its white-background preview, adjusted by hand.
+    const original = form.get('image');
+    const file =
+      grant || form.get('background') === 'white'
+        ? original
+        : await cleanItemPhoto(images, original);
+    return addItem(bucket, kind, form.get('description'), file, { grant });
   }
   const state = await readState(bucket, catalogKey);
   const { items } = state.value;

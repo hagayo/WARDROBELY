@@ -28,7 +28,8 @@ test('liked: all decisions, owner heart, detail swap, expiry and responsive SPA'
       };
     });
     const site = 'https://hagayo.github.io/WARDROBELY/';
-    const fake = 'hearts.' + (Date.now() + 600000) + '.test';
+    let purchases = 0;
+    const fake = 'reviews.' + (Date.now() + 600000) + '.test';
     await page.route('**/*', async (r) => {
       const request = r.request(),
         url = new URL(request.url());
@@ -44,11 +45,38 @@ test('liked: all decisions, owner heart, detail swap, expiry and responsive SPA'
       }
       const headers = {
         'access-control-allow-origin': '*',
-        'access-control-allow-methods': 'PATCH, GET, OPTIONS',
+        'access-control-allow-methods': 'PATCH, GET, POST, OPTIONS',
         'access-control-allow-headers': 'Content-Type, Authorization',
       };
       if (request.method() === 'OPTIONS')
         return r.fulfill({ status: 204, headers });
+      if (request.method() === 'POST') {
+        purchases++;
+        assert.equal(request.headers().authorization, 'Bearer ' + fake);
+        assert.equal(url.pathname, '/api/purchases/' + gallery[0].id + '/buy');
+        assert.deepEqual(request.postDataJSON(), {});
+        if (purchases === 1) return r.fulfill({ status: 502, headers });
+        gallery[0].itemId = 'sweater-007';
+        return r.fulfill({
+          json: { id: gallery[0].id, itemId: gallery[0].itemId },
+          headers,
+        });
+      }
+      if (url.pathname === '/wardrobe/catalog.json')
+        return r.fulfill({
+          json: {
+            items: gallery[0].itemId
+              ? [
+                  {
+                    id: gallery[0].itemId,
+                    image: 'wardrobe/sweaters/sweater-007.jpg',
+                    category: 'sweaters',
+                  },
+                ]
+              : [],
+          },
+          headers,
+        });
       if (request.method() === 'PATCH') {
         patches++;
         assert.equal(request.headers().authorization, 'Bearer ' + fake);
@@ -77,7 +105,7 @@ test('liked: all decisions, owner heart, detail swap, expiry and responsive SPA'
         headers,
       });
     });
-    await page.goto(site + '?view=liked#hearts=' + encodeURIComponent(fake));
+    await page.goto(site + '?view=liked#reviews=' + encodeURIComponent(fake));
     const tile = page.locator('.review-tile').first();
     await tile.waitFor();
     assert.equal(page.url(), site + '?view=liked');
@@ -108,15 +136,36 @@ test('liked: all decisions, owner heart, detail swap, expiry and responsive SPA'
     }
     await dialog.locator('.review-heart').click();
     await dialog.locator('[aria-pressed=false]').waitFor();
+    const buy = dialog.locator('.review-buy');
+    await buy.click();
+    await dialog.getByText('ניקוי הרקע נכשל.', { exact: false }).waitFor();
+    assert.ok(await buy.isEnabled());
+    await buy.evaluate((el) => {
+      el.click();
+      el.click();
+    });
+    await dialog.getByText('✓ קניתי').waitFor();
+    assert.ok(await buy.isDisabled());
+    assert.equal(purchases, 2);
+    assert.equal(gallery[0].liked, false);
     await page.keyboard.press('Escape');
+    await tile.getByText('✓ קניתי').waitFor();
+    await page.locator('nav [data-page=items]').click();
+    await page.locator('[data-item="sweater-007"] img').waitFor();
+    await page.locator('nav [data-page=liked]').click();
     await tile.locator('[aria-pressed=false]').waitFor();
     assert.equal(patches, 2);
     await page.locator('nav [data-page=suitcase]').click();
     await page.locator('nav [data-page=liked]').click();
+    await tile.getByText('✓ קניתי').waitFor();
     expired = true;
     await tile.locator('.review-heart').click();
     await tile.locator('a.review-bot').waitFor();
     assert.equal(gallery[0].liked, false);
+    const next = page.locator('.review-tile').nth(1);
+    await next.locator('.review-buy').click();
+    await next.locator('a.review-bot').waitFor();
+    assert.equal(purchases, 2);
     assert.equal(documents, 1);
     assert.deepEqual(errors, []);
   } finally {

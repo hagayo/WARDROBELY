@@ -2,7 +2,7 @@ const likedGallery = (() => {
   const root = document.getElementById('liked');
   const dialog = document.getElementById('reviewDetails');
   const fragment = new URLSearchParams(location.hash.slice(1));
-  let ticket = fragment.get('hearts');
+  let ticket = fragment.get('reviews') || fragment.get('hearts');
   if (ticket)
     history.replaceState(
       history.state,
@@ -95,6 +95,96 @@ const likedGallery = (() => {
     btn.disabled = !!row.saving;
     return btn;
   }
+  const pendingPurchases = new Set();
+  const confirmedPurchases = new Map();
+  function buy(row, box) {
+    row.itemId ||= confirmedPurchases.get(row.id);
+    const button = create('button', 'review-buy');
+    button.dataset.buy = row.id;
+    const notice = create('div', 'review-notice');
+    notice.setAttribute('role', 'status');
+    notice.dataset.purchaseNotice = row.id;
+    box.append(notice);
+    function render(el) {
+      const busy = pendingPurchases.has(row.id);
+      el.textContent = row.itemId ? '✓ קניתי' : busy ? 'מוסיף…' : 'קניתי';
+      el.disabled = !!row.itemId || busy;
+      el.setAttribute('aria-busy', String(busy));
+      el.setAttribute('aria-label', el.textContent + ' · ' + row.garment);
+    }
+    function sync() {
+      document.querySelectorAll('[data-buy="' + row.id + '"]').forEach(render);
+    }
+    function login() {
+      notice.replaceChildren(botLink('לסימון קנייה, פתח את הגלריה דרך הבוט'));
+    }
+    async function save(category) {
+      if (
+        !ticket?.startsWith('reviews.') ||
+        Number(ticket.split('.')[1]) <= Date.now()
+      )
+        return login();
+      if (pendingPurchases.has(row.id) || row.itemId) return;
+      pendingPurchases.add(row.id);
+      sync();
+      for (const el of document.querySelectorAll(
+        '[data-purchase-notice="' + row.id + '"]',
+      ))
+        el.replaceChildren();
+      try {
+        const response = await fetch(
+          base + 'api/purchases/' + row.id + '/buy',
+          {
+            method: 'POST',
+            headers: {
+              Authorization: 'Bearer ' + ticket,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ category }),
+            redirect: 'error',
+            signal: AbortSignal.timeout(60000),
+          },
+        );
+        if (response.status === 401) {
+          ticket = null;
+          return login();
+        }
+        if (response.status === 422) {
+          const select = document.getElementById('category').cloneNode(true);
+          select.removeAttribute('id');
+          select.value = '';
+          select.onchange = () => {
+            if (select.value) save(select.value);
+          };
+          notice.replaceChildren(select);
+          select.focus();
+          return;
+        }
+        if (response.status === 404) {
+          notice.textContent = 'הצילום כבר לא זמין.';
+          return;
+        }
+        if (response.status === 502) {
+          notice.textContent = 'ניקוי הרקע נכשל. נסה שוב.';
+          return;
+        }
+        if (!response.ok) throw Error();
+        const data = await response.json();
+        if (data.id !== row.id || !data.itemId) throw Error();
+        row.itemId = data.itemId;
+        confirmedPurchases.set(row.id, data.itemId);
+        document.dispatchEvent(new Event('wardrobe:changed'));
+      } catch {
+        notice.textContent = 'השמירה לא אומתה. אפשר לנסות שוב.';
+      } finally {
+        pendingPurchases.delete(row.id);
+        sync();
+      }
+    }
+    button.onclick = () => save();
+    render(button);
+    return button;
+  }
   function details(row) {
     const close = create('button', 'review-close', '×');
     close.setAttribute('aria-label', 'סגירה');
@@ -109,6 +199,7 @@ const likedGallery = (() => {
     copy.append(
       create('strong', null, row.verdict),
       create('p', null, row.advice),
+      buy(row, copy),
     );
     function swap(kind) {
       const other = kind === 'original' ? 'tryon' : 'original';
@@ -138,8 +229,10 @@ const likedGallery = (() => {
     open.setAttribute('aria-label', 'הגדלה והמלצה מלאה על ' + row.garment);
     open.append(photo(row, 'original'));
     open.onclick = () => details(row);
-    heading.append(create('strong', null, row.verdict), heart(row, box));
-    box.prepend(heading, create('p', null, row.summary), open);
+    heading.append(create('strong', null, row.verdict));
+    const actions = create('div', 'review-actions');
+    actions.append(buy(row, box), heart(row, box));
+    box.prepend(heading, create('p', null, row.summary), open, actions);
     return box;
   }
   async function show(media) {

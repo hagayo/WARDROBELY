@@ -1,3 +1,4 @@
+import { numberedPhoto } from './album-photo.js';
 import {
   readState,
   validateBatch,
@@ -88,16 +89,24 @@ async function sendLookAlbum(env, entry, state) {
   // Preserve the existing full-resolution/document path for unsupported files.
   if (files.some((file) => !file || file.size > telegramPhotoMaxBytes))
     return null;
+  // A failure here happens before any Telegram send. Fall back to individual
+  // photos with their own buttons rather than sending an ambiguous album.
+  let numbered;
+  try {
+    numbered = await Promise.all(
+      files.map((file, i) => numberedPhoto(env.WARDROBE_IMAGES, file, i)),
+    );
+    if (numbered.some((file) => file.size > telegramPhotoMaxBytes)) return null;
+  } catch {
+    console.warn('Album numbering unavailable', entry.batch);
+    return null;
+  }
   const data = new FormData();
   data.set('chat_id', env.TELEGRAM_CHAT_ID);
   const media = [];
-  for (const [i, file] of files.entries()) {
+  for (const [i, file] of numbered.entries()) {
     const name = 'photo' + (i + 1);
-    data.set(
-      name,
-      new Blob([await file.arrayBuffer()], { type: 'image/jpeg' }),
-      name + '.jpg',
-    );
+    data.set(name, file, name + '.jpg');
     media.push({
       type: 'photo',
       media: 'attach://' + name,
@@ -148,7 +157,9 @@ async function deliver(env, entries) {
         const message = await sendImage(
           env,
           imageKey(entry.batch, n),
-          entry.labels[i],
+          entry.outfits.length > 1
+            ? i + 1 + '. ' + entry.labels[i]
+            : entry.labels[i],
           lookButtons(entry.batch, n, state),
         );
         if (message?.message_id)

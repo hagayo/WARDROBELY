@@ -1,4 +1,4 @@
-import { reviewHeart, openReviews } from './purchase-bot.js';
+import { reviewHeart, openReviews, purchaseGarment } from './purchase-bot.js';
 import { catalogKey, json, readState, localDate, archiveKey } from './core.js';
 import { itemAction } from './catalog.js';
 import {
@@ -47,6 +47,9 @@ async function action(env, u) {
       callback_query_id: u.callback,
       text,
     }).catch(() => {});
+  if (/^bought:[a-f0-9]{24}$/.test(u.data)) return ack('הקנייה כבר נרשמה');
+  const buy = /^buy:([a-f0-9]{24})(?::([a-z]+))?$/.exec(u.data);
+  if (buy) return purchaseGarment(env, u, buy[1], buy[2], ack);
   const heart = /^heart:([a-f0-9]{24}):([01])$/.exec(u.data);
   if (heart) return reviewHeart(env, u, heart[1], heart[2] === '1', ack);
   const add = /^add:([a-f0-9]{24}):([a-z]+)$/.exec(u.data);

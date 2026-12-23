@@ -33,7 +33,7 @@ try {
   const bucket = await worker.getR2Bucket('WARDROBE_BUCKET');
   await bucket.put('wardrobe/catalog.json', '{"version":1,"items":[]}');
   await bucket.put('archive/index.json', '[]');
-  assert.equal((await call('health', 200)).version, 'wardrobely-6.1');
+  assert.equal((await call('health', 200)).version, 'wardrobely-6.2');
   for (const kind of ['originals', 'tryons']) {
     const folder = 'inspirations/' + kind + '/';
     const index = folder + 'index.json';
@@ -67,6 +67,10 @@ try {
   const form = new FormData();
   form.set('category', 'shirts');
   form.set('image', photo(1), 'test.jpg');
+  assert.equal((await call('health',200)).backgroundRemovalConfigured,false);
+  await call('api/items',503,'POST',owner,form);
+  assert.deepEqual((await call('wardrobe/catalog.json',200)).items,[]);
+  form.set('background','white');
   const item = await call('api/items', 201, 'POST', owner, form);
   assert.equal(item.id, 'shirt-001');
   assert.equal(item.catalog.items[0].image, 'wardrobe/shirts/shirt-001.jpg');
@@ -84,6 +88,7 @@ try {
   const upload = (category) => {
     const body = new FormData();
     body.set('category', category);
+    body.set('background','white');
     body.set('image', photo(1), 'item.jpg');
     return call('api/items', 201, 'POST', owner, body);
   };

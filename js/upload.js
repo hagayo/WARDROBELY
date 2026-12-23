@@ -169,6 +169,7 @@
       if (image.size > 12 * 1024 * 1024) throw Error('413');
       const data = new FormData();
       data.set('category', category.value);
+      data.set('background', 'white');
       data.set('image', image, 'item.jpg');
       const response = await fetch(mediaRoot + 'api/items', {
         method: 'POST',
