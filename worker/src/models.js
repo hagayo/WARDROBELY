@@ -1,3 +1,5 @@
+import { styleHints } from './style-store.js';
+import { applyPersonalStyle } from './prompts/personal-style.js';
 import {
   catalogKey,
   categories,
@@ -62,18 +64,21 @@ async function style(env, items, request, history, reference) {
     detail: 'low',
   });
   const words = (text) => ({ type: 'input_text', text });
+  const hints = await styleHints(env.WARDROBE_BUCKET);
   const result = await openai(
     env,
     'responses',
     {
       model: 'gpt-5.4-mini',
-      instructions: reference ? inspirationSelection : outfitSelection,
+      instructions:
+        (reference ? inspirationSelection : outfitSelection) +
+        (hints.personalStyle ? applyPersonalStyle : ''),
 
       input: [
         {
           role: 'user',
           content: [
-            words(JSON.stringify({ request, history })),
+            words(JSON.stringify({ request, history, ...hints })),
             ...(reference ? [{ ...photo(reference), detail: 'high' }] : []),
             photo(bodyPhoto),
             ...items.flatMap(({ id, category, description, image, shorts }) => [

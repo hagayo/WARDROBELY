@@ -31,6 +31,21 @@ const callbacks = [],
   sent = [],
   edits = [],
   plans = [];
+const panorama = await sharp({
+  create: { width: 2304, height: 768, channels: 3, background: '#fff' },
+})
+  .jpeg()
+  .toBuffer();
+const sampleStyle = {
+  usable: true,
+  summary: 'תיאור פנים פרטי',
+  colors: ['#101011', '#121213', '#141415', '#161617', '#1818ff'].map(
+    (hex, i) => ({ name: 'צבע דוגמה ' + i, hex, reason: 'נימוק פרטי לגוון' }),
+  ),
+  styles: [{ name: 'סגנון דוגמה', reason: 'נימוק פרטי לסגנון' }],
+};
+let analysis = sampleStyle,
+  comparison = panorama;
 let reviewMode='skip';
 let messageId = 1000,
   broken = false,
@@ -125,6 +140,8 @@ const worker = new Miniflare({
       const data = await request.json();
       if (pathname === '/v1/responses') {
         plans.push(data);
+        if (data.text.format.name === 'personal_style')
+          return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(analysis)}]}]});
         if(data.text.format.name==='purchase_review'){
           return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
             decision:reviewMode==='unclear'?'unclear':'skip',category:'sweaters',garment:'סוודר ירוק',summary:'דומה לסוודר שכבר יש לך',advice:'אפשר לשלב אותו עם המכנסיים הכחולים.',items:reviewMode==='invalid'?['shirt-2']:['pants-1','shoes-1']
@@ -152,6 +169,7 @@ const worker = new Miniflare({
       }
       if (pathname === '/v1/images/edits') {
         edits.push(data);
+        if(data.size==='2304x768') return Response.json({data:[{b64_json:comparison.toString('base64')}]});
         if(reviewMode==='fail'&&data.images[1].image_url.startsWith('data:'))return Response.json({},{status:503});
         if (rejectExact && data.images.length === 2)
           return Response.json({}, { status: 500 });
@@ -1160,6 +1178,208 @@ try {
     assert.equal((await read('selections.json')).length, 1);
     assert.deepEqual(await read('ratings.json'), ratings);
     assert.deepEqual(await read('preferences.json'), { color: 'blue' });
+  });
+  const styleKey = 'internal/personal-style.json',
+    paidKey = 'internal/telegram-paid.json';
+  const styleStart = async (photoId = 'portrait') => {
+    await cb('style:new');
+    assert.match(sent.at(-1).text, /צילום פנים/);
+    await update('do not include this caption', {
+      photoId,
+      sourceMessage: String(serial),
+    });
+    const [[confirm, cancel]] = sent.at(-1).reply_markup.inline_keyboard;
+    assert.match(confirm.text, /בתשלום/);
+    return [confirm.callback_data, cancel.callback_data];
+  };
+  const privateGet = (path, token) =>
+    fetch(new URL(path, base), {
+      headers: token ? { Authorization: 'Bearer ' + token } : {},
+    });
+  const linkToken = () => {
+    const report = sent.findLast((x) =>
+      x.text?.startsWith('אבחון הצבעים והסטייל שלי'),
+    );
+    const url = new URL(report.reply_markup.inline_keyboard[0][0].url);
+    assert.equal(url.pathname, '/WARDROBELY/style.html');
+    assert.equal(url.search, '');
+    return new URLSearchParams(url.hash.slice(1)).get('style');
+  };
+  await test('style: owner consent, expiry and mode isolation before download', async () => {
+    const start = [downloads.length, plans.length, edits.length];
+    await update('👕 הארון שלי');
+    const action = sent
+      .at(-1)
+      .reply_markup.inline_keyboard.flat()
+      .find((x) => x.text === 'אבחון צבעים וסטייל');
+    await cb(action.callback_data);
+    assert.match(sent.at(-1).text, /צילום פנים/);
+    await update('', { photoId: 'face', sourceMessage: String(serial) });
+    const [confirm, cancel] = sent
+      .at(-1)
+      .reply_markup.inline_keyboard.flat()
+      .map((x) => x.callback_data);
+    await cb(confirm, { actor: '67890' });
+    await cb('add:' + confirm.split(':')[1] + ':back');
+    await cb(cancel);
+    assert.match(sent.at(-1).text, /האבחון בוטל/);
+    await cb(confirm);
+    const [stale] = await styleStart();
+    const ledger = await read('internal/telegram-uploads.json');
+    ledger[stale.split(':')[1]].expires = 1;
+    await put('internal/telegram-uploads.json', ledger);
+    await cb(stale);
+    assert.deepEqual([downloads.length, plans.length, edits.length], start);
+    assert.equal(await bucket.head(styleKey), null);
+    await cb((await styleStart('malformed'))[0]);
+    assert.match(sent.at(-1).text, /לא הופעל אבחון/);
+    assert.deepEqual([plans.length, edits.length], start.slice(1));
+  });
+  await test('style: portrait-only input, five colors in order plus white, one private image and scoped link', async () => {
+    await put(paidKey, {});
+    const catalog = await read('wardrobe/catalog.json'),
+      history = await read('archive/index.json');
+    const [confirm] = await styleStart();
+    const p = plans.length,
+      e = edits.length;
+    await Promise.all([cb(confirm), cb(confirm)]);
+    await cb(confirm);
+    assert.equal(plans.length, p + 1);
+    assert.equal(edits.length, e + 1);
+    const plan = plans.at(-1),
+      edit = edits.at(-1);
+    assert.equal(plan.text.format.name, 'personal_style');
+    assert.equal(plan.text.format.strict, true);
+    assert.equal(plan.store, false);
+    assert.equal(plan.input.length, 1);
+    assert.equal(plan.input[0].content.length, 1);
+    const [image] = plan.input[0].content;
+    assert.equal(image.detail, 'high');
+    assert.equal(image.type, 'input_image');
+    assert.match(image.image_url, /^data:image\/jpeg;base64,/);
+    assert.equal(
+      Buffer.from(image.image_url.split(',')[1], 'base64').includes(
+        'private camera',
+      ),
+      false,
+    );
+    assert.ok(!JSON.stringify(plan).includes('do not include'));
+    assert.ok(!plan.instructions.includes('#101011'));
+    assert.equal(edit.store, false);
+    assert.deepEqual(edit.images, [{ image_url: image.image_url }]);
+    assert.equal(edit.n, 1);
+    assert.equal(edit.size, '2304x768');
+    assert.ok(
+      edit.prompt.includes(
+        '#101011, #121213, #141415, #161617, #1818FF, #FFFFFF',
+      ),
+    );
+    assert.equal(Object.keys(await read(paidKey)).length, 2);
+    const row = await read(styleKey),
+      token = linkToken();
+    assert.ok(row.hasPhoto);
+    assert.equal(row.colors.length, 5);
+    assert.ok(!JSON.stringify(row).includes('base64'));
+    assert.ok(
+      !JSON.stringify(await read('internal/telegram-uploads.json')).includes(
+        '"portrait"',
+      ),
+    );
+    assert.deepEqual(photos().at(-1).bytes, panorama);
+    assert.deepEqual(await read('wardrobe/catalog.json'), catalog);
+    assert.deepEqual(await read('archive/index.json'), history);
+    assert.deepEqual(await publicRows('preferences.json'), { color: 'blue' });
+    const photo = 'internal/style/' + row.id + '.jpg';
+    for (const key of [styleKey, photo])
+      assert.equal((await privateGet(key)).status, 404);
+    for (const path of ['api/style', 'api/style/photo']) {
+      for (const wrong of [
+        null,
+        publisher,
+        token + 'x',
+        await signTicket('reviews.' + (Date.now() + 10000), publisher),
+        await signTicket('style-' + row.id + '.' + (Date.now() - 10), publisher),
+      ])
+        assert.equal((await privateGet(path, wrong)).status, 401);
+      const r = await privateGet(path, token);
+      assert.equal(r.status, 200);
+      assert.equal(r.headers.get('cache-control'), 'no-store');
+      if (path.endsWith('photo'))
+        assert.deepEqual(Buffer.from(await r.arrayBuffer()), panorama);
+      else assert.deepEqual((await r.json()).styles, sampleStyle.styles);
+    }
+    assert.equal(
+      (await privateGet('api/style?token=' + encodeURIComponent(token))).status,
+      401,
+    );
+    await cb('closet:style');
+    assert.equal(plans.length, p + 1);
+    assert.equal(edits.length, e + 1);
+    assert.equal(photos().at(-1).method, 'sendPhoto');
+  });
+  await test('style: recommendations get only palette and style names. Reassessment stays isolated', async () => {
+    const check = (plan) => {
+      const context = JSON.stringify(plan.input);
+      assert.ok(context.includes('personalStyle'));
+      assert.ok(context.includes('#1818FF'));
+      assert.ok(context.includes('סגנון דוגמה'));
+      assert.ok(!context.includes('פרטי'));
+    };
+    await put('wardrobe/catalog.json', { items });
+    await update('לוק: ערב');
+    check(plans.at(-1));
+    await cb(await purchaseChoice());
+    check(plans.at(-1));
+    const previous = await read(styleKey),
+      num = edits.length;
+    analysis = {
+      usable: false,
+      summary: 'נדרשת תמונה ברורה יותר',
+      colors: [],
+      styles: [],
+    };
+    await cb((await styleStart())[0]);
+    assert.match(sent.at(-1).text, /ברורה יותר/);
+    assert.equal(plans.at(-1).input[0].content.length, 1);
+    assert.ok(!JSON.stringify(plans.at(-1)).includes('דוגמה'));
+    for (const hex of ['#FFFFFF', '#101011', 'red']) {
+      analysis = structuredClone(sampleStyle);
+      analysis.colors[1].hex = hex;
+      await cb((await styleStart())[0]);
+      assert.match(sent.at(-1).text, /לא התקבל/);
+    }
+    assert.equal(edits.length, num);
+    assert.deepEqual(await read(styleKey), previous);
+    analysis = sampleStyle;
+  });
+  await test('style: invalid panorama keeps text, removes old photo and revokes previous view', async () => {
+    const before = await read(styleKey),
+      oldTicket = linkToken();
+    comparison = jpg(1);
+    await cb((await styleStart())[0]);
+    assert.match(sent.at(-1).text, /ההדמיה לא התקבלה/);
+    assert.equal((await read(styleKey)).hasPhoto, false);
+    assert.equal(await bucket.head('internal/style/' + before.id + '.jpg'), null);
+    assert.equal((await privateGet('api/style', oldTicket)).status, 404);
+    assert.equal((await privateGet('api/style/photo', linkToken())).status, 404);
+    comparison = panorama;
+  });
+  await test('style: shared limit, text on last slot and no overrun', async () => {
+    await put(
+      paidKey,
+      Object.fromEntries(
+        Array.from({ length: 99 }, (_, i) => [i, iso.slice(0, 7)]),
+      ),
+    );
+    const p = plans.length,
+      e = edits.length;
+    await cb((await styleStart())[0]);
+    assert.match(sent.at(-1).text, /לא נותרה מכסה/);
+    await cb((await styleStart())[0]);
+    assert.match(sent.at(-1).text, /100/);
+    assert.equal(plans.length, p + 1);
+    assert.equal(edits.length, e);
+    assert.equal(Object.keys(await read(paidKey)).length, 100);
   });
 } finally {
   await worker.dispose();

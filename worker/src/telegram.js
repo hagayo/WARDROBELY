@@ -136,7 +136,7 @@ function orientationHeader(rotation) {
   header.set([0, 1, 1, 18, 0, 3, 0, 0, 0, 1, 0, rotation], 18);
   return header;
 }
-function garmentFile(bytes) {
+function garmentFile(bytes, expected) {
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
   requireValid(
     bytes.length > 10 &&
@@ -167,6 +167,12 @@ function garmentFile(bytes) {
     }
     if ([0xc0, 0xc1, 0xc2].includes(tag)) {
       requireValid(len >= 11, 415);
+      if (expected)
+        requireValid(
+          view.getUint16(offset + 3) === expected.height &&
+            view.getUint16(offset + 5) === expected.width,
+          415,
+        );
       const pixels = view.getUint16(offset + 3) * view.getUint16(offset + 5);
       requireValid(pixels > 0 && pixels <= 32000000, 413);
       frame = true;
