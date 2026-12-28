@@ -33,7 +33,7 @@ async function addItem(
   kind,
   description,
   file,
-  { uploadId, grant, purchaseId } = {},
+  { uploadId, grant, purchaseId, matchesSnapshot } = {},
 ) {
   const category = kind === 'shorts' ? 'pants' : kind;
   requireValid(categories.has(category));
@@ -92,6 +92,12 @@ async function addItem(
         if (grant) return json({ id: existing.id, created: false });
         return json({ id: existing.id, catalog }, 201);
       }
+    }
+    // Repeat on every conditional-write retry. Another import may have added
+    // a visual match since the owner reviewed the selfie.
+    if (matchesSnapshot && !(await matchesSnapshot(catalog.items))) {
+      if (pending) await bucket.delete(pending.image);
+      throw json({ error: 'Closet changed' }, 409);
     }
     const last = lastItemNumber(catalog, category);
     // A delayed create can race an entire add/delete cycle. On a CAS retry,

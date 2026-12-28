@@ -22,6 +22,7 @@ import {
   offerUpload,
   acceptUpload,
 } from './uploads.js';
+import { selfieAction } from './selfies.js';
 import { newLooks } from './looks.js';
 
 async function closet(env, page = 0, edit) {
@@ -37,6 +38,7 @@ async function closet(env, page = 0, edit) {
     button(addButton, 'closet:add'),
     { text: closetButton, url: site + '?view=items' },
   ]);
+  rows.push([button('הוספת פריטים מסלפי', 'closet:selfie')]);
   const text = items.length ? 'בחר פריט לצפייה או להסרה' : 'הארון ריק',
     reply_markup = { inline_keyboard: rows };
   if (edit)
@@ -55,6 +57,11 @@ async function action(env, u) {
       callback_query_id: u.callback,
       text,
     }).catch(() => {});
+  if (u.data === 'closet:selfie') {
+    await ack();
+    return requestPhoto(env, 'selfie', u.update);
+  }
+  if (u.data?.startsWith('sf:')) return selfieAction(env, u, ack);
   if (u.data === 'closet:add') {
     await ack();
     return requestPhoto(env, 'item', u.update);

@@ -1,22 +1,30 @@
 import { digest } from './core.js';
 
-const monthlyRequestLimit = 30;
+const monthlyRequestLimit = 100;
 // The limit counts requests, including attempted generations with an unknown
 // billing outcome. A forwarded duplicate must never start another API call.
 async function claimPaid(bucket, update, date) {
+  return claimBatch(bucket, [update], date);
+}
+// Reserve all selected calls in one conditional write, or none.
+async function claimBatch(bucket, updates, date) {
   const key = 'internal/telegram-paid.json',
     month = date.slice(0, 7);
-  const id = await digest(new TextEncoder().encode('telegram:' + update));
+  const ids = await Promise.all(
+    updates.map((update) =>
+      digest(new TextEncoder().encode('telegram:' + update)),
+    ),
+  );
   for (let i = 0; i < 6; i++) {
     const old = await bucket.get(key);
     const used = old ? await old.json() : {};
-    if (used[id]) return 'duplicate';
+    if (ids.some((id) => used[id])) return 'duplicate';
     if (
-      Object.values(used).filter((x) => x === month).length >=
+      Object.values(used).filter((x) => x === month).length + ids.length >
       monthlyRequestLimit
     )
       return 'limit';
-    used[id] = month;
+    for (const id of ids) used[id] = month;
     if (
       await bucket.put(key, JSON.stringify(used), {
         onlyIf: old ? { etagMatches: old.etag } : { etagDoesNotMatch: '*' },
@@ -27,4 +35,4 @@ async function claimPaid(bucket, update, date) {
   throw Error('Busy');
 }
 
-export { monthlyRequestLimit, claimPaid };
+export { monthlyRequestLimit, claimPaid, claimBatch };

@@ -417,23 +417,27 @@ try {
     assert.equal(edits.length, 3);
     invalid = false;
   });
-  await test('30 paid requests per Israeli calendar month, including failed attempts', async () => {
+  await test('100 paid requests per Israeli calendar month, including failed attempts', async () => {
     const health = await (await fetch(new URL('health', base))).json();
-    assert.equal(health.monthlyRequestLimit, 30);
-    // Already attempted one successful request and one failed request.
-    for (let i = 0; i < 27; i++) await update('לוק: מסיבה');
-    assert.equal(plans.length, 29);
-    // Two distinct updates compete for the last slot.
-    await Promise.all([update('לוק: ערב'), update('לוק: חגיגה')]);
-    assert.equal(plans.length, 30);
-    assert.equal(edits.length, 87);
-    await update('לוק: מעבר למכסה');
-    assert.equal(plans.length, 30);
-    assert.equal(edits.length, 87);
-    assert.match(sent.at(-1).text, /מכסה של 30/);
+    assert.equal(health.monthlyRequestLimit, 100);
     const key = 'internal/telegram-paid.json';
+    const prior = await read(key);
+    // One success and one failed attempt. Simulate 97 earlier requests this
+    // month without generating 97 archived look batches on a single day.
+    assert.equal(Object.keys(prior).length, 2);
+    for (let i = 0; i < 97; i++) prior['prior-' + i] = iso.slice(0, 7);
+    await put(key, prior);
+    const before = plans.length, images = edits.length;
+    // Two distinct updates compete for slot 100. Only one reaches the model.
+    await Promise.all([update('לוק: ערב'), update('לוק: חגיגה')]);
+    assert.equal(plans.length, before + 1);
+    assert.equal(edits.length, images + 3);
+    await update('לוק: מעבר למכסה');
+    assert.equal(plans.length, before + 1);
+    assert.equal(edits.length, images + 3);
+    assert.match(sent.at(-1).text, /מכסה של 100/);
     const ledger = await read(key);
-    assert.equal(Object.keys(ledger).length, 30);
+    assert.equal(Object.keys(ledger).length, 100);
     assert.ok(Object.values(ledger).every((x) => x === iso.slice(0, 7)));
     // Simulate crossing a month boundary without changing the system clock.
     await put(
@@ -441,10 +445,10 @@ try {
       Object.fromEntries(Object.keys(ledger).map((x) => [x, '2000-01'])),
     );
     await update('לוק: ניסיון חוזר', { update: '999999' });
-    assert.equal(plans.length, 30);
+    assert.equal(plans.length, before + 1);
     await update('לוק: חודש חדש');
-    assert.equal(plans.length, 31);
-    assert.equal(edits.length, 90);
+    assert.equal(plans.length, before + 2);
+    assert.equal(edits.length, images + 6);
   });
   const inspirations = 'inspirations/originals/index.json',
     tryons = 'inspirations/tryons/index.json';

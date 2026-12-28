@@ -11,6 +11,14 @@ import {
   inspirationFitting,
 } from './prompts/inspirations.js';
 
+export function asDataUrl(bytes) {
+  if (bytes.toBase64) return 'data:image/jpeg;base64,' + bytes.toBase64();
+  const parts = [];
+  for (let i = 0; i < bytes.length; i += 24576)
+    parts.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 24576))));
+  return 'data:image/jpeg;base64,' + parts.join('');
+}
+
 const media = 'https://wardrobely-worker.hagayo.workers.dev/';
 const bodyPhoto = media + 'profile/full-body.jpg';
 async function openai(env, path, body, ms) {
@@ -142,13 +150,16 @@ export async function renderPortrait(env, references, prompt) {
     },
     190000,
   );
+  return new File([imageBytes(result)], 'outfit.jpg', { type: 'image/jpeg' });
+}
+export function imageBytes(result) {
   const data = result.data[0].b64_json;
   requireValid(typeof data === 'string' && data.length <= 16777216);
   const bytes =
     typeof Uint8Array.fromBase64 === 'function'
       ? Uint8Array.fromBase64(data)
       : Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-  return new File([bytes], 'outfit.jpg', { type: 'image/jpeg' });
+  return bytes;
 }
 async function verifyItems(bucket, catalog, plan) {
   const latest = await readState(bucket, catalogKey);
