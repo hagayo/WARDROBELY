@@ -585,7 +585,7 @@ function availableItems(catalog) {
 }
 
 // src/quota.js
-var monthlyRequestLimit = 30;
+var monthlyRequestLimit = 100;
 async function claimPaid(bucket, update, date) {
   return claimBatch(bucket, [update], date);
 }

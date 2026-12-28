@@ -292,18 +292,18 @@ test('batch quota reservation is atomic, smaller selection can still fit', async
   await put(
     usage,
     Object.fromEntries(
-      Array.from({ length: 28 }, (_, i) => [String(i), month]),
+      Array.from({ length: 98 }, (_, i) => [String(i), month]),
     ),
   );
   await scan();
   await click(action('render'));
   assert.match(sent.at(-1).text, /מכסה/);
   assert.equal(edits.length, 0);
-  assert.equal(Object.keys(await read(usage)).length, 29);
+  assert.equal(Object.keys(await read(usage)).length, 99);
   await click(action('t1'));
   await click(action('render'));
   assert.equal(edits.length, 1);
-  assert.equal(Object.keys(await read(usage)).length, 30);
+  assert.equal(Object.keys(await read(usage)).length, 100);
   await scan();
   assert.equal(plans.length, 1);
 });

@@ -1,6 +1,6 @@
 import { digest } from './core.js';
 
-const monthlyRequestLimit = 30;
+const monthlyRequestLimit = 100;
 // The limit counts requests, including attempted generations with an unknown
 // billing outcome. A forwarded duplicate must never start another API call.
 async function claimPaid(bucket, update, date) {
