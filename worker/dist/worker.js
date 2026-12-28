@@ -1848,6 +1848,8 @@ async function renderComparison(env, portrait, colors) {
 }
 
 // src/style-bot.js
+var LRI = String.fromCodePoint(8294);
+var PDI = String.fromCodePoint(8297);
 function styleOffer(id) {
   return {
     text: "התמונה תישלח ל־OpenAI לאבחון ולהדמיה, עד שתי בקשות בתשלום. התוצאה תישמר באופן פרטי במקום האבחון הקודם. הגוונים והסגנונות ישמשו להמלצות עתידיות. תמונת המקור לא תתווסף לארון.",
@@ -1869,7 +1871,7 @@ async function present(env, report, note = "") {
     "",
     report.hasPhoto ? "הגוונים שלך לפי סדר הדירוג" : "הגוונים שלך",
     ...report.colors.map(
-      (x, i) => i + 1 + ". " + x.name + " ⁦" + x.hex + "⁩\n" + x.reason
+      (x, i) => i + 1 + ". " + x.name + " " + LRI + x.hex + PDI + "\n" + x.reason
     ),
     "",
     "סגנונות לבוש",
