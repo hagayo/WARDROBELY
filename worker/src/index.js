@@ -18,6 +18,7 @@ import { publish, batchAction } from './archive.js';
 import { libraryLimit, readLibrary } from './inspirations.js';
 import { botReady, bridgeReady } from './telegram.js';
 import { telegramUpdate } from './bot.js';
+import { privateStyle } from './style-store.js';
 import { monthlyRequestLimit } from './quota.js';
 
 async function readPublic(bucket, key, env) {
@@ -27,7 +28,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-6.4',
+        version: 'wardrobely-6.5',
         backgroundRemovalConfigured:
           typeof env.WARDROBE_IMAGES?.input === 'function',
         itemGrants: 'item-v1',
@@ -97,8 +98,10 @@ async function route(request, env) {
     key = new URL(request.url).pathname.slice(1);
   const method = request.method;
   if (method === 'OPTIONS') return new Response(null, { status: 204, headers });
-  if (method === 'GET') return readPublic(bucket, key, env);
   const auth = request.headers.get('Authorization');
+  if (method === 'GET' && (key === 'api/style' || key === 'api/style/photo'))
+    return privateStyle(env, auth, key === 'api/style/photo');
+  if (method === 'GET') return readPublic(bucket, key, env);
   requireValid(
     !env.WARDROBE_ADMIN_TOKEN ||
       env.WARDROBE_ADMIN_TOKEN !== env.LOOK_PUBLISH_TOKEN,

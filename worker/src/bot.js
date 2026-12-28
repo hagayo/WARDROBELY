@@ -23,6 +23,7 @@ import {
   acceptUpload,
 } from './uploads.js';
 import { selfieAction } from './selfies.js';
+import { showStyle, styleAction } from './style-bot.js';
 import { newLooks } from './looks.js';
 
 async function closet(env, page = 0, edit) {
@@ -39,6 +40,7 @@ async function closet(env, page = 0, edit) {
     { text: closetButton, url: site + '?view=items' },
   ]);
   rows.push([button('הוספת פריטים מסלפי', 'closet:selfie')]);
+  rows.push([button('אבחון צבעים וסטייל', 'closet:style')]);
   const text = items.length ? 'בחר פריט לצפייה או להסרה' : 'הארון ריק',
     reply_markup = { inline_keyboard: rows };
   if (edit)
@@ -57,6 +59,13 @@ async function action(env, u) {
       callback_query_id: u.callback,
       text,
     }).catch(() => {});
+  if (u.data === 'closet:style' || u.data === 'style:new') {
+    await ack();
+    if (u.data === 'closet:style' && (await showStyle(env))) return;
+    return requestPhoto(env, 'style', u.update);
+  }
+  const style = /^style:([a-f0-9]{24}):(run|cancel)$/.exec(u.data);
+  if (style) return styleAction(env, u, style[1], style[2], ack);
   if (u.data === 'closet:selfie') {
     await ack();
     return requestPhoto(env, 'selfie', u.update);
@@ -166,7 +175,9 @@ async function telegramUpdate(env, u) {
       return json({ ok: true });
     }
     await clearPhotoRequest(env);
-    if (['בגדים שאהבתי', '/start wardrobely_likes'].includes(text))
+    if (text === 'אבחון צבעים וסטייל' || text === '/start wardrobely_style') {
+      if (!(await showStyle(env))) await requestPhoto(env, 'style', u.update);
+    } else if (['בגדים שאהבתי', '/start wardrobely_likes'].includes(text))
       await openReviews(env);
     else if (text === 'היום' || text === todayButton) {
       const date = localDate();

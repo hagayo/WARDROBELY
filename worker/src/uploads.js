@@ -1,3 +1,4 @@
+import { styleOffer } from './style-bot.js';
 import { selfieOffer } from './selfies.js';
 import { garmentNames } from './review-index.js';
 import { cleanItemPhoto } from './item-photo.js';
@@ -33,7 +34,10 @@ const changeUploads = (bucket, apply) =>
 export async function requestPhoto(env, mode, update) {
   const bucket = env.WARDROBE_BUCKET;
   const prompt = {
-    selfie: 'שלח צילום גוף אחד שבו רואים היטב את הבגדים והאביזרים. הזיהוי בתשלום ורק באישורך.',
+    style:
+      'שלח תוך 10 דקות צילום פנים אחד מול חלון באור יום אחיד, ללא מסנן או שמש ישירה. האבחון בתשלום ורק באישורך.',
+    selfie:
+      'שלח צילום גוף אחד שבו רואים היטב את הבגדים והאביזרים. הזיהוי בתשלום ורק באישורך.',
     shop: 'שלח תמונה של בגד. אחר כך תוכל לשמור אותה או לבקש המלצה והדמיה.',
     inspire: 'שלח תמונת השראה כדי לבחור איזו הדמיה ליצור.',
     item: 'שלח תמונה של פריט לבוש אחד לארון. אפשר לשלוח קובץ JPG עד 12MB.',
@@ -76,6 +80,7 @@ function uploadMenu(id, mode) {
     button(label || garmentNames[kind], 'add:' + id + ':' + kind);
   const cancel = pick('cancel', 'ביטול');
   const back = [pick('back', 'חזרה'), cancel];
+  if (mode === 'style') return styleOffer(id);
   if (mode === 'selfie') return selfieOffer(id);
   if (mode === 'shop')
     return {
@@ -197,7 +202,13 @@ async function acceptUpload(env, u, id, kind, ack) {
   const bucket = env.WARDROBE_BUCKET;
   const claim = await changeUploads(bucket, (records, now) => {
     const row = records[id];
-    if (!row?.file || row.mode === 'selfie' || row.busy > now) return null;
+    if (
+      !row?.file ||
+      row.mode === 'selfie' ||
+      row.mode === 'style' ||
+      row.busy > now
+    )
+      return null;
     if (kind === 'cancel') {
       records[id] = { expires: row.expires };
       return { cancelled: true };

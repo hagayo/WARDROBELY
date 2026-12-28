@@ -1,5 +1,9 @@
 # WARDROBELY
 
+## 6.5 - Personal color and style analysis
+
+In **הארון שלי** choose **אבחון צבעים וסטייל**. Confirm before any paid work. The private report includes five ranked shades, their HEX values, up to three styles and a single six-way comparison with white. Reopen the saved report through the same button at no additional model cost. [Setup, privacy and acceptance checks](worker/README.md#65---personal-style).
+
 ## 6.4 - Import items from a selfie
 
 In the private Telegram chat choose **הארון שלי** and **הוספת פריטים מסלפי**. Review potential matches, choose garments, then check the isolated product photos before approving public closet entries. Identification and image creation require separate paid confirmations. [Setup, limits and acceptance checks](worker/README.md#64---selfie-import).
