@@ -1,6 +1,7 @@
 import { json, requireValid } from './core.js';
 
 // Private Telegram chat. No tokens, private update payloads or raw errors in logs.
+export const uploadLedger = 'internal/telegram-uploads.json';
 const site = 'https://hagayo.github.io/WARDROBELY/';
 const todayButton = '👔 הלוקים של היום',
   newButton = '✨ לוק חדש',
@@ -234,6 +235,7 @@ export {
   telegramPhotoMaxBytes,
   sendImage,
   itemBytes,
+  garmentFile,
   downloadGarment,
   newButton,
   addButton,

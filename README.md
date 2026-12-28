@@ -1,5 +1,9 @@
 # WARDROBELY
 
+## 6.4 - Import items from a selfie
+
+In the private Telegram chat choose **הארון שלי** and **הוספת פריטים מסלפי**. Review potential matches, choose garments, then check the isolated product photos before approving public closet entries. Identification and image creation require separate paid confirmations. [Setup, limits and acceptance checks](worker/README.md#64---selfie-import).
+
 ## 6.3 - Telegram favorites
 
 Choose **כדאי לקנות?** and send a garment photo. **שמירה** saves just the original and returns a gallery link. **כדאי לי?** requests one paid assessment and try-on. Only **אהבתי** publishes that assessment in the 30 most recently saved favorites. **קניתי** adds the garment to the closet independently. Use **הארון שלי** for adding closet items and **השראה** for outfit references. See [the 6.3 checks](worker/README.md#63---explicit-favorites).

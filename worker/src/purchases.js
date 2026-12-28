@@ -22,6 +22,7 @@ import {
 import {
   availableItems,
   verifyItems,
+  asDataUrl,
   openai,
   bodyPhoto,
   media,
@@ -144,13 +145,6 @@ export async function publicReviews(bucket, key) {
   });
 }
 
-function asDataUrl(bytes) {
-  if (bytes.toBase64) return 'data:image/jpeg;base64,' + bytes.toBase64();
-  const parts = [];
-  for (let i = 0; i < bytes.length; i += 24576)
-    parts.push(btoa(String.fromCharCode(...bytes.subarray(i, i + 24576))));
-  return 'data:image/jpeg;base64,' + parts.join('');
-}
 const string = { type: 'string' };
 const fields = {
   decision: {

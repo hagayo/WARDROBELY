@@ -2,6 +2,18 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
+## 6.4 - Selfie import
+
+Use the existing Worker, Telegram owner chat, Make form mapping, private bucket, catalog and OpenAI key. No migration or new public route. Deploy only after approval and a backup of the current Worker and bindings. Use the rebuilt dist/worker.js. Check /health for wardrobely-6.4 with telegramConfigured, makeConfigured and onDemandConfigured true. Keep WARDROBE_IMAGES for the single-item and purchase flows. A health response alone does not test an import.
+
+1. Open הארון שלי and choose הוספת פריטים מסלפי. The next photo or JPEG document within ten minutes opens a cost confirmation. Cancel here to smoke-test the bridge without a model call.
+2. זיהוי בתשלום reserves one monthly request. It sends the metadata-filtered source to OpenAI with catalog references, including unavailable garments. The model can return up to 12 pieces. New items start checked. Tap a row to toggle it. Possible matches start unchecked with a comparison link. Known or unclear items are skipped. Visual matching is probabilistic.
+3. יצירת תמונות בתשלום reserves one more monthly request **per selected image**. The button and text specify the next batch of up to four items, fewer on large files. Confirm any further batch separately. A scan and four images use five of the shared 30 monthly requests. A batch exceeding the remaining quota is rejected in full. Deselect items to reduce it. Failed or uncertain attempts count. No automatic paid retries.
+4. Inspect each JPEG document and description in the private chat. Deselect errors, inaccurate reconstructions and images showing a person. פרסום בארון publishes only selected, ready items and closes the session on success. Check each new catalog entry and open its image. A partial save can retry the remaining approved files without another generation. If the catalog changes externally, inspect it before starting a new import.
+5. The original selfie stays out of public storage and the look archive. Telegram holds the uploaded photo and previews. The private upload ledger stores file references and comparison state. Decisions expire after 24 hours and expired records are pruned on subsequent ledger writes. Completion or cancellation drops these references. No automatic removal of messages from Telegram is implied.
+
+Run npm test in worker/ for local simulation, including replay, partial failure, quota and concurrent imports. Live paid checks and public test writes each require approval.
+
 ## 6.3 - explicit favorites
 
 The existing Telegram bridge keeps the same owner checks, text, photo, document and callback fields. No new secrets, Make scenarios or scheduled tasks are needed. The menu changes take effect with the updated Worker and a fresh /start. Publish the matching website before enabling photo-only saves. Keep the current R2 binding and secrets. The existing WARDROBE_IMAGES binding is needed for adding a garment to the closet, including קניתי. Saving the original and marking a favorite work without it.

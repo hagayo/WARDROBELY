@@ -1,3 +1,4 @@
+import { selfieOffer } from './selfies.js';
 import { garmentNames } from './review-index.js';
 import { cleanItemPhoto } from './item-photo.js';
 import { saveFavorite } from './purchases.js';
@@ -14,13 +15,13 @@ import {
   site,
   itemBytes,
   downloadGarment,
+  uploadLedger,
 } from './telegram.js';
 
 // Only the private owner can reach this flow. Keep references out of the public
 // catalog, and wait for an explicit category choice before downloading a file.
 const uploadHint =
   'שלח תמונה של פריט, לוק שלם או תמונת השראה. לשמירת הרזולוציה המקורית שלח קובץ JPG עד 12MB.';
-const uploadLedger = 'internal/telegram-uploads.json';
 const uploadChoiceMs = 24 * 60 * 60 * 1000;
 const uploadLeaseMs = 2 * 60 * 1000;
 
@@ -32,6 +33,7 @@ const changeUploads = (bucket, apply) =>
 export async function requestPhoto(env, mode, update) {
   const bucket = env.WARDROBE_BUCKET;
   const prompt = {
+    selfie: 'שלח צילום גוף אחד שבו רואים היטב את הבגדים והאביזרים. הזיהוי בתשלום ורק באישורך.',
     shop: 'שלח תמונה של בגד. אחר כך תוכל לשמור אותה או לבקש המלצה והדמיה.',
     inspire: 'שלח תמונת השראה כדי לבחור איזו הדמיה ליצור.',
     item: 'שלח תמונה של פריט לבוש אחד לארון. אפשר לשלוח קובץ JPG עד 12MB.',
@@ -74,6 +76,7 @@ function uploadMenu(id, mode) {
     button(label || garmentNames[kind], 'add:' + id + ':' + kind);
   const cancel = pick('cancel', 'ביטול');
   const back = [pick('back', 'חזרה'), cancel];
+  if (mode === 'selfie') return selfieOffer(id);
   if (mode === 'shop')
     return {
       text: 'שמירה מפרסמת את התמונה ב״בגדים שאהבתי״ באתר הציבורי. ״כדאי לי?״ כולל המלצה והדמיה בתשלום.',
@@ -150,6 +153,7 @@ async function offerUpload(env, u) {
     records[id] = {
       file,
       mode,
+      ...(mode === 'selfie' ? { revision: 0 } : {}),
       date: localDate(),
       expires: now + uploadChoiceMs,
     };
@@ -193,7 +197,7 @@ async function acceptUpload(env, u, id, kind, ack) {
   const bucket = env.WARDROBE_BUCKET;
   const claim = await changeUploads(bucket, (records, now) => {
     const row = records[id];
-    if (!row?.file || row.busy > now) return null;
+    if (!row?.file || row.mode === 'selfie' || row.busy > now) return null;
     if (kind === 'cancel') {
       records[id] = { expires: row.expires };
       return { cancelled: true };
