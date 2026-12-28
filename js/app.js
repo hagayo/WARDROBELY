@@ -70,6 +70,26 @@ function render(groups) {
   updateStatus();
   if (page === 'today') selectLook(chosen);
 }
+function loadShirtThumbnail(image, url) {
+  image.crossOrigin = 'anonymous';
+  image.onerror = () => {
+    // If the media host disallows canvas access, fall back to a normal photo.
+    image.onload = image.onerror = null;
+    image.removeAttribute('crossorigin');
+    image.src = url;
+  };
+  image.onload = async () => {
+    image.onload = null;
+    try {
+      const { fitThumbnail } = await import('./shirt-fit.mjs?v=6.3.1');
+      fitThumbnail(image);
+    } catch {
+      // The original is already visible. Enhancement is optional.
+    }
+  };
+  image.src = url;
+}
+
 function showItems(catalog) {
   const root = document.getElementById(page);
   const shorts = (item) =>
@@ -98,7 +118,8 @@ function showItems(catalog) {
       const image = new Image();
       image.loading = 'lazy';
       image.alt = title + ' · ' + (i + 1);
-      image.src = link.href;
+      if (folder === 'shirts') loadShirtThumbnail(image, link.href);
+      else image.src = link.href;
       link.append(image);
       grid.append(link);
     });
