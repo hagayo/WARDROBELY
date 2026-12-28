@@ -13,6 +13,9 @@ import { claimPaid, monthlyRequestLimit } from './quota.js';
 import { analyzePortrait, renderComparison } from './style-models.js';
 import { readStyle, saveStyle, photoKey } from './style-store.js';
 
+const LRI = String.fromCodePoint(0x2066);
+const PDI = String.fromCodePoint(0x2069);
+
 export function styleOffer(id) {
   return {
     text: 'התמונה תישלח ל־OpenAI לאבחון ולהדמיה, עד שתי בקשות בתשלום. התוצאה תישמר באופן פרטי במקום האבחון הקודם. הגוונים והסגנונות ישמשו להמלצות עתידיות. תמונת המקור לא תתווסף לארון.',
@@ -36,7 +39,7 @@ async function present(env, report, note = '') {
     report.hasPhoto ? 'הגוונים שלך לפי סדר הדירוג' : 'הגוונים שלך',
     ...report.colors.map(
       (x, i) =>
-        i + 1 + '. ' + x.name + ' \u2066' + x.hex + '\u2069\n' + x.reason,
+        i + 1 + '. ' + x.name + ' ' + LRI + x.hex + PDI + '\n' + x.reason,
     ),
     '',
     'סגנונות לבוש',
