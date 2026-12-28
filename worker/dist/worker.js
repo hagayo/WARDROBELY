@@ -142,9 +142,13 @@ var garmentNames = {
 };
 async function readReviews(bucket) {
   const obj = await bucket.get(indexKey);
-  const rows = obj ? await obj.json() : [];
-  requireValid(Array.isArray(rows), 503);
-  return { rows, etag: obj?.etag };
+  const data = obj ? await obj.json() : [];
+  if (Array.isArray(data)) return { rows: data, etag: obj?.etag };
+  requireValid(
+    data?.version === 2 && Array.isArray(data.favorites) && Array.isArray(data.pending) && data.favorites.every((x) => x?.liked === true) && data.pending.every((x) => x?.liked !== true),
+    503
+  );
+  return { rows: [...data.favorites, ...data.pending], etag: obj.etag };
 }
 function reviewKind(entry) {
   if (garmentKinds.includes(entry.category)) return entry.category;
@@ -299,7 +303,7 @@ async function addItem(bucket, kind, description, file, { uploadId, grant, purch
         return existing;
       }
       const { rows } = await readReviews(bucket);
-      const active = new Set(rows.slice(0, limit).map((row) => row.id));
+      const active = new Set(rows.map((row) => row.id));
       if (!active.has(purchaseId)) {
         if (pending) await bucket.delete(pending.image);
         throw json({ error: "Review expired" }, 404);
@@ -606,14 +610,21 @@ async function changeReviews(bucket, apply) {
   for (let attempt = 0; attempt < 8; attempt++) {
     const { rows, etag } = await readReviews(bucket);
     const result = apply(rows);
-    const removed = rows.splice(limit);
-    const saved = await bucket.put(indexKey, JSON.stringify(rows), {
-      onlyIf: etag ? { etagMatches: etag } : { etagDoesNotMatch: "*" },
-      httpMetadata: { contentType: "application/json" }
-    });
+    const favorites = rows.filter((row) => row.liked === true);
+    const pending = rows.filter((row) => row.liked !== true);
+    const removed = [...favorites.splice(limit), ...pending.splice(limit)];
+    const kept = [...favorites, ...pending];
+    const saved = await bucket.put(
+      indexKey,
+      JSON.stringify({ version: 2, favorites, pending }),
+      {
+        onlyIf: etag ? { etagMatches: etag } : { etagDoesNotMatch: "*" },
+        httpMetadata: { contentType: "application/json" }
+      }
+    );
     if (!saved) continue;
     const keys = removed.filter(
-      (x) => /^[a-f0-9]{24}$/.test(x.id) && !rows.some((row) => row.id === x.id)
+      (x) => /^[a-f0-9]{24}$/.test(x.id) && !kept.some((row) => row.id === x.id)
     ).flatMap((x) => ["original", "tryon"].map((k) => pathFor(x.id, k)));
     if (keys.length)
       await bucket.delete(keys).catch(() => console.warn("Purchase cleanup incomplete"));
@@ -626,7 +637,11 @@ async function selectReview(bucket, id, liked) {
   const review = await changeReviews(bucket, (rows) => {
     const entry = rows.find((x) => x.id === id);
     requireValid(entry, 404);
-    entry.liked = liked;
+    if (entry.liked !== liked) {
+      rows.splice(rows.indexOf(entry), 1);
+      entry.liked = liked;
+      rows.unshift(entry);
+    }
     return entry;
   });
   return describeReview(review, (await readState(bucket, catalogKey)).value);
@@ -641,7 +656,7 @@ function describeReview(entry, catalog) {
 async function buyReview(env, id, kind) {
   const bucket = env.WARDROBE_BUCKET;
   const { rows } = await readReviews(bucket);
-  const entry = rows.slice(0, limit).find((row) => row.id === id);
+  const entry = rows.find((row) => row.id === id);
   requireValid(entry && entry.original === pathFor(id, "original"), 404);
   const current = describeReview(
     entry,
@@ -660,13 +675,19 @@ async function buyReview(env, id, kind) {
     type: "image/jpeg"
   });
   const file = await cleanItemPhoto(env.WARDROBE_IMAGES, source);
-  const receipt = await addItem(bucket, category, entry.garment, file, {
-    purchaseId: id
-  });
+  const receipt = await addItem(
+    bucket,
+    category,
+    entry.tryon ? entry.garment : garmentNames[category],
+    file,
+    {
+      purchaseId: id
+    }
+  );
   return { ...current, category, ...receipt };
 }
 async function publicReviews(bucket, key) {
-  const rows = (await readReviews(bucket)).rows.slice(0, limit);
+  const rows = (await readReviews(bucket)).rows.filter((row) => row.liked === true).slice(0, limit);
   if (key === indexKey) {
     if (!rows.length) return json([]);
     const { value } = await readState(bucket, catalogKey);
@@ -765,6 +786,21 @@ async function analyze(env, source, items, preferences) {
     advice: plan.advice
   };
 }
+async function saveFavorite(bucket, id, file) {
+  requireValid(/^[a-f0-9]{24}$/.test(id));
+  const original = pathFor(id, "original");
+  await createImage(bucket, original, await jpeg(file));
+  await changeReviews(bucket, (rows) => {
+    if (rows.some((row) => row.id === id)) return;
+    rows.unshift({
+      id,
+      original,
+      createdAt: (/* @__PURE__ */ new Date()).toISOString(),
+      garment: "פריט שמור",
+      liked: true
+    });
+  });
+}
 async function reviewGarment(env, id, file) {
   requireValid(/^[a-f0-9]{24}$/.test(id));
   const bucket = env.WARDROBE_BUCKET;
@@ -821,12 +857,13 @@ var todayButton = "👔 הלוקים של היום";
 var newButton = "✨ לוק חדש";
 var addButton = "📷 הוספת פריט";
 var closetButton = "👕 הארון שלי";
-var purchaseButton = "🛍️ כדאי לי לקנות?";
+var purchaseButton = "🛍️ כדאי לקנות?";
+var inspireButton = "💡 השראה";
 var suitcaseButton = "🧳 מזוודה";
 var menu = {
   keyboard: [
     [todayButton, newButton],
-    [addButton, closetButton],
+    [closetButton, inspireButton],
     [suitcaseButton, purchaseButton]
   ],
   resize_keyboard: true,
@@ -1500,23 +1537,20 @@ async function gallery(env) {
   return { text: "בגדים שאהבתי", url };
 }
 async function openReviews(env) {
-  return say(
-    env,
-    "שלח תמונה של בגד ובחר ״כדאי לי לקנות?״. הבדיקה כוללת המלצה והדמיה אחת בתשלום. הקישור מאפשר לסמן לב או ״קניתי״ למשך 10 דקות. שמור אותו לעצמך.",
-    { inline_keyboard: [[await gallery(env)]] }
-  );
+  return say(env, "הקישור האישי מאפשר עריכה למשך 10 דקות. שמור אותו לעצמך.", {
+    inline_keyboard: [[await gallery(env)]]
+  });
 }
-async function markup(env, entry) {
+function markup(entry) {
   return {
     inline_keyboard: [
       [
         button(
-          entry.liked ? "♥ אהבתי" : "♡ אהבתי",
+          entry.liked ? "✓ אהבתי" : "❤️ אהבתי",
           "heart:" + entry.id + ":" + (entry.liked ? "0" : "1")
         ),
-        entry.itemId ? button("✓ קניתי", "bought:" + entry.id) : button("קניתי", "buy:" + entry.id)
-      ],
-      [await gallery(env)]
+        entry.itemId ? button("✓ קניתי", "bought:" + entry.id) : button("🛍️ קניתי", "buy:" + entry.id)
+      ]
     ]
   };
 }
@@ -1534,7 +1568,7 @@ async function refreshReview(env, u, entry) {
   await telegram(env, "editMessageReplyMarkup", {
     chat_id: env.TELEGRAM_CHAT_ID,
     message_id: Number(u.messageId),
-    reply_markup: await markup(env, entry)
+    reply_markup: markup(entry)
   }).catch(() => {
   });
 }
@@ -1548,7 +1582,7 @@ async function purchaseGarment(env, u, id, kind, ack) {
       const buttons = Object.entries(garmentNames).map(
         ([type, label]) => button(label, "buy:" + id + ":" + type)
       );
-      return say(env, "מה סוג הפריט בבדיקה הישנה?", {
+      return say(env, "מה סוג הפריט?", {
         inline_keyboard: [
           buttons.slice(0, 2),
           buttons.slice(2, 4),
@@ -1571,7 +1605,7 @@ async function checkPurchase(env, id, file, finish) {
   if (result.status !== "saved")
     return {
       limit: "הגעת למכסה של " + monthlyRequestLimit + " בקשות החודש",
-      duplicate: "הבקשה כבר טופלה. בדוק את ״בגדים שאהבתי״.",
+      duplicate: "הבקשה כבר טופלה. לא בוצעה בדיקה נוספת.",
       unavailable: "חסרה תמונת גוף או הגדרה ליצירת הדמיות.",
       unclear: "לא זיהיתי פריט אחד ברור. שלח צילום ממוקד של הבגד."
     }[result.status];
@@ -1583,11 +1617,22 @@ async function checkPurchase(env, id, file, finish) {
       [entry.garment + " · " + entry.verdict, entry.summary, entry.advice].join(
         "\n\n"
       ),
-      await markup(env, entry)
+      markup(entry)
     );
-    return "הבדיקה נשמרה ב״בגדים שאהבתי״";
+    return "הבדיקה הושלמה. לשמירה באתר הציבורי לחץ על ״אהבתי״.";
   } catch {
-    return "הבדיקה נשמרה ב״בגדים שאהבתי״. שליחת התמונה נכשלה.";
+    await say(
+      env,
+      [
+        entry.garment,
+        entry.verdict,
+        entry.summary,
+        entry.advice,
+        "שליחת ההדמיה נכשלה."
+      ].join("\n"),
+      markup(entry)
+    );
+    return "הבדיקה הסתיימה ללא שליחת ההדמיה.";
   }
 }
 
@@ -1597,11 +1642,53 @@ var uploadLedger = "internal/telegram-uploads.json";
 var uploadChoiceMs = 24 * 60 * 60 * 1e3;
 var uploadLeaseMs = 2 * 60 * 1e3;
 var changeUploads = (bucket, apply) => changeRecords(bucket, uploadLedger, apply);
+async function requestPhoto(env, mode, update) {
+  const bucket = env.WARDROBE_BUCKET;
+  const prompt = {
+    shop: "שלח תמונה של בגד. אחר כך תוכל לשמור אותה או לבקש המלצה והדמיה.",
+    inspire: "שלח תמונת השראה כדי לבחור איזו הדמיה ליצור.",
+    item: "שלח תמונה של פריט לבוש אחד לארון. אפשר לשלוח קובץ JPG עד 12MB."
+  }[mode];
+  const link = mode === "shop" ? await gallery(env) : mode === "inspire" ? { text: "ההשראות שלי", url: site + "?view=inspirations" } : null;
+  const fresh = await changeUploads(bucket, (records, now) => {
+    const key = "prompt:" + update;
+    if (records[key]) return null;
+    records[key] = { expires: now + uploadChoiceMs };
+    records.next = { mode, update, expires: now + 10 * 6e4 };
+    return true;
+  });
+  if (!fresh) return;
+  try {
+    const cancel = button("ביטול", "stop:" + update);
+    return await say(env, prompt, {
+      inline_keyboard: [link ? [link, cancel] : [cancel]]
+    });
+  } catch (error) {
+    await clearPhotoRequest(env, update);
+    throw error;
+  }
+}
+async function clearPhotoRequest(env, update) {
+  const bucket = env.WARDROBE_BUCKET;
+  return changeUploads(bucket, (records) => {
+    if (!records.next || update && records.next.update !== update)
+      return null;
+    delete records.next;
+    return true;
+  });
+}
 function uploadMenu(id, mode) {
   const pick = (kind, label) => button(label || garmentNames[kind], "add:" + id + ":" + kind);
   const cancel = pick("cancel", "ביטול");
   const back = [pick("back", "חזרה"), cancel];
-  if (mode === "mine")
+  if (mode === "shop")
+    return {
+      text: "שמירה מפרסמת את התמונה ב״בגדים שאהבתי״ באתר הציבורי. ״כדאי לי?״ כולל המלצה והדמיה בתשלום.",
+      reply_markup: {
+        inline_keyboard: [[pick("save", "שמירה"), pick("check", "כדאי לי?")]]
+      }
+    };
+  if (mode === "mine" || mode === "item")
     return {
       text: "בחר קטגוריה לפרסום באתר. הרקע ינוקה אוטומטית בצילום של פריט בודד.",
       reply_markup: {
@@ -1609,8 +1696,8 @@ function uploadMenu(id, mode) {
           [pick("shirts"), pick("sweaters")],
           [pick("pants"), pick("shorts")],
           [pick("coats"), pick("shoes")],
-          [pick("accessories"), pick("look", "הוספת לוק")],
-          back
+          mode === "item" ? [pick("accessories")] : [pick("accessories"), pick("look", "הוספת לוק")],
+          mode === "item" ? [cancel] : back
         ]
       }
     };
@@ -1627,11 +1714,11 @@ function uploadMenu(id, mode) {
       }
     };
   return {
-    text: "מה תרצה לעשות עם התמונה? בדיקת קנייה כוללת הדמיה בתשלום. התמונה והתוצאה יפורסמו באתר הציבורי.",
+    text: "מה תרצה לעשות עם התמונה?",
     reply_markup: {
       inline_keyboard: [
         [pick("mine", "תמונה שלי"), pick("inspire", "תמונת השראה")],
-        [pick("purchase", "כדאי לי לקנות?")],
+        [pick("shop", "כדאי לקנות?")],
         [cancel]
       ]
     }
@@ -1654,20 +1741,22 @@ async function offerUpload(env, u) {
   )).slice(0, 24);
   const fresh = await changeUploads(env.WARDROBE_BUCKET, (records, now) => {
     if (records[id]) return null;
+    const mode = records.next?.mode || "back";
+    delete records.next;
     records[id] = {
       file,
-      mode: "back",
+      mode,
       date: localDate(),
       expires: now + uploadChoiceMs
     };
-    return true;
+    return mode;
   });
   if (!fresh) return;
   try {
     await telegram(env, "sendMessage", {
       chat_id: env.TELEGRAM_CHAT_ID,
       reply_parameters: { message_id: Number(u.sourceMessage) },
-      ...uploadMenu(id)
+      ...uploadMenu(id, fresh)
     });
   } catch (e) {
     await changeUploads(env.WARDROBE_BUCKET, (records) => {
@@ -1680,10 +1769,12 @@ async function offerUpload(env, u) {
   }
 }
 async function acceptUpload(env, u, id, kind, ack) {
-  const navigate = ["mine", "inspire", "back"].includes(kind);
-  const purchase = kind === "purchase";
+  if (kind === "purchase") kind = "shop";
+  const navigate = ["mine", "inspire", "back", "shop"].includes(kind);
+  const save = kind === "save";
+  const purchase = kind === "check";
   const inspired = ["exact", "similar", "both"].includes(kind);
-  if (!navigate && !inspired && !purchase && kind !== "cancel" && kind !== "look" && !Object.hasOwn(garmentNames, kind))
+  if (!navigate && !inspired && !save && !purchase && kind !== "cancel" && kind !== "look" && !Object.hasOwn(garmentNames, kind))
     return ack("קטגוריה לא מוכרת");
   const bucket = env.WARDROBE_BUCKET;
   const claim = await changeUploads(bucket, (records, now) => {
@@ -1694,27 +1785,29 @@ async function acceptUpload(env, u, id, kind, ack) {
       return { cancelled: true };
     }
     if (navigate) {
+      if (kind !== "back" && row.mode !== "back") return null;
       row.mode = kind;
-      return { navigate: true };
+      return { navigate: kind };
     }
-    if ((row.mode ?? "mine") !== (purchase ? "back" : inspired ? "inspire" : "mine"))
-      return null;
+    const required = purchase || save ? "shop" : inspired ? "inspire" : "mine";
+    const itemOnly = row.mode === "item" && Object.hasOwn(garmentNames, kind);
+    if (!itemOnly && (row.mode ?? "mine") !== required) return null;
     row.busy = now + (inspired || purchase ? 6 * 6e4 : uploadLeaseMs);
     return { file: row.file, date: row.date || localDate(), busy: row.busy };
   });
   if (!claim) return ack("הבקשה כבר טופלה, בטיפול או פגה");
   await ack();
-  const finish = (text) => telegram(env, "editMessageText", {
+  const finish = (text, reply_markup = { inline_keyboard: [] }) => telegram(env, "editMessageText", {
     chat_id: env.TELEGRAM_CHAT_ID,
     message_id: Number(u.messageId),
     text,
-    reply_markup: { inline_keyboard: [] }
-  }).catch(() => say(env, text));
+    reply_markup
+  }).catch(() => say(env, text, reply_markup));
   if (claim.navigate)
     return telegram(env, "editMessageText", {
       chat_id: env.TELEGRAM_CHAT_ID,
       message_id: Number(u.messageId),
-      ...uploadMenu(id, kind)
+      ...uploadMenu(id, claim.navigate)
     });
   if (claim.cancelled) return finish("ההוספה בוטלה");
   if (inspired || purchase) {
@@ -1722,7 +1815,7 @@ async function acceptUpload(env, u, id, kind, ack) {
     try {
       status = purchase ? await checkPurchase(env, id, claim.file, finish) : await runInspiration(env, id, kind, claim.file, finish);
     } catch {
-      status = purchase ? "בדיקת הקנייה לא הושלמה. בדוק את ״בגדים שאהבתי״ לפני ניסיון נוסף." : "הפעולה לא הושלמה. בדוק את ההשראות באתר לפני ניסיון נוסף.";
+      status = purchase ? "לא התקבלה תשובה לבדיקת הקנייה. לא תתבצע בדיקה חוזרת אוטומטית." : "הפעולה לא הושלמה. בדוק את ההשראות באתר לפני ניסיון נוסף.";
     }
     await changeUploads(bucket, (records) => {
       if (records[id]?.busy !== claim.busy) return null;
@@ -1733,7 +1826,9 @@ async function acceptUpload(env, u, id, kind, ack) {
   }
   try {
     const file = await downloadGarment(env, claim.file);
-    if (kind === "look") {
+    if (save) {
+      await saveFavorite(bucket, id, file);
+    } else if (kind === "look") {
       const batch = await allocateBatch(
         bucket,
         claim.date,
@@ -1765,12 +1860,13 @@ async function acceptUpload(env, u, id, kind, ack) {
       else delete row.busy;
       return true;
     });
-    if (kind !== "look" && (error.status === 502 || error.status === 503 && !env.WARDROBE_IMAGES))
+    if (!save && kind !== "look" && (error.status === 502 || error.status === 503 && !env.WARDROBE_IMAGES))
       return say(env, "ניקוי הרקע נכשל. הפריט לא נוסף. נסה שוב באותו כפתור.");
     if (invalid)
       return finish(
         error.status === 413 ? "התמונה גדולה מדי. שלח JPG עד 12MB ועד 32 מגה פיקסל." : "הקובץ אינו JPG תקין. שלח תמונה רגילה או קובץ JPG."
       );
+    if (save) return say(env, "השמירה לא אומתה. אפשר לנסות שוב באותו כפתור.");
     return say(
       env,
       kind === "look" ? "השמירה לא אומתה. בדוק את הארכיון לפני ניסיון חוזר." : "השמירה לא אומתה. בדוק את הארון לפני ניסיון חוזר."
@@ -1781,6 +1877,10 @@ async function acceptUpload(env, u, id, kind, ack) {
     records[id] = { expires: records[id].expires };
     return true;
   });
+  if (save)
+    return finish("נשמר ב״בגדים שאהבתי״ ✓", {
+      inline_keyboard: [[await gallery(env)]]
+    });
   return finish(
     kind === "look" ? "הלוק נשמר ✓" : "נשמר בארון ✓ " + garmentNames[kind]
   );
@@ -1844,14 +1944,16 @@ async function newLooks(env, id, request) {
 // src/bot.js
 async function closet(env, page = 0, edit) {
   const { items } = (await readState(env.WARDROBE_BUCKET, catalogKey)).value;
-  if (!items.length) return say(env, "הארון ריק");
   const rows = items.slice(page * 7, page * 7 + 7).map((x) => [button(x.description.slice(0, 52), "i:" + x.id)]);
   const nav = [];
   if (page > 0) nav.push(button("הקודם", "p:" + (page - 1)));
   if (items.length > page * 7 + 7) nav.push(button("הבא", "p:" + (page + 1)));
   if (nav.length) rows.push(nav);
-  rows.push([{ text: "👕 הארון שלי", url: site + "?view=items" }]);
-  const text = "בחר פריט לצפייה או להסרה", reply_markup = { inline_keyboard: rows };
+  rows.push([
+    button(addButton, "closet:add"),
+    { text: closetButton, url: site + "?view=items" }
+  ]);
+  const text = items.length ? "בחר פריט לצפייה או להסרה" : "הארון ריק", reply_markup = { inline_keyboard: rows };
   if (edit)
     return telegram(env, "editMessageText", {
       chat_id: env.TELEGRAM_CHAT_ID,
@@ -1868,6 +1970,15 @@ async function action(env, u) {
     text
   }).catch(() => {
   });
+  if (u.data === "closet:add") {
+    await ack();
+    return requestPhoto(env, "item", u.update);
+  }
+  const stop = /^stop:(\d{1,16})$/.exec(u.data);
+  if (stop) {
+    const cancelled = await clearPhotoRequest(env, stop[1]);
+    return ack(cancelled ? "בוטל" : "הבקשה כבר הסתיימה");
+  }
   if (/^bought:[a-f0-9]{24}$/.test(u.data)) return ack("הקנייה כבר נרשמה");
   const buy = /^buy:([a-f0-9]{24})(?::([a-z]+))?$/.exec(u.data);
   if (buy) return purchaseGarment(env, u, buy[1], buy[2], ack);
@@ -1921,21 +2032,37 @@ async function action(env, u) {
   });
   return say(env, "הפריט הוסר מהארון");
 }
+var photoActions = /* @__PURE__ */ new Map([
+  [purchaseButton, "shop"],
+  ["כדאי לקנות?", "shop"],
+  ["🛍️ כדאי לי לקנות?", "shop"],
+  ["כדאי לי לקנות?", "shop"],
+  ["כדאי לי לקנות את הבגד הזה?", "shop"],
+  [inspireButton, "inspire"],
+  ["השראה", "inspire"],
+  [addButton, "item"]
+]);
 async function telegramUpdate(env, u) {
   const callback = Boolean(u.callback), owner = env.TELEGRAM_CHAT_ID;
   if (!/^\d{1,16}$/.test(u.update) || (callback ? u.actor !== owner || u.destination !== owner || u.kind !== "private" || u.bot !== env.TELEGRAM_BOT_TOKEN.split(":")[0] || !/^\d+$/.test(u.messageId) : u.user !== owner || u.chat !== owner || u.type !== "private"))
     return json({ ignored: true });
   const text = (u.text || "").trim();
   try {
-    if (callback) await action(env, u);
-    else if (u.photoId || u.documentId) await offerUpload(env, u);
-    else if ([
-      purchaseButton,
-      "כדאי לי לקנות?",
-      "כדאי לי לקנות את הבגד הזה?",
-      "בגדים שאהבתי",
-      "/start wardrobely_likes"
-    ].includes(text))
+    if (callback) {
+      await action(env, u);
+      return json({ ok: true });
+    }
+    if (u.photoId || u.documentId) {
+      await offerUpload(env, u);
+      return json({ ok: true });
+    }
+    const mode = photoActions.get(text);
+    if (mode) {
+      await requestPhoto(env, mode, u.update);
+      return json({ ok: true });
+    }
+    await clearPhotoRequest(env);
+    if (["בגדים שאהבתי", "/start wardrobely_likes"].includes(text))
       await openReviews(env);
     else if (text === "היום" || text === todayButton) {
       const date = localDate();
@@ -1953,7 +2080,6 @@ async function telegramUpdate(env, u) {
         ]
       });
     } else if (text === closetButton) await closet(env);
-    else if (text === addButton) await say(env, uploadHint);
     else if (/^לוק\s*:\s*\S/u.test(text))
       await newLooks(env, u.update, text.replace(/^לוק\s*:\s*/u, ""));
     else if (text === newButton || /^לוק\s*:$/.test(text))
@@ -1983,7 +2109,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? "ready" : "missing",
-        version: "wardrobely-6.2",
+        version: "wardrobely-6.3",
         backgroundRemovalConfigured: typeof env.WARDROBE_IMAGES?.input === "function",
         itemGrants: "item-v1",
         monthlyRequestLimit,

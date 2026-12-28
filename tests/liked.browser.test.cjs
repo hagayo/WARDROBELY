@@ -2,7 +2,7 @@ const { test } = require('node:test');
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const path = require('node:path');
-test('liked: all decisions, owner heart, detail swap, expiry and responsive SPA', async () => {
+test('liked: saved only, direct photos, owner heart, detail swap, expiry and responsive SPA', async () => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
   });
@@ -20,13 +20,17 @@ test('liked: all decisions, owner heart, detail swap, expiry and responsive SPA'
         id,
         original: 'purchases/' + id + '/original.jpg',
         tryon: 'purchases/' + id + '/tryon.jpg',
-        liked: i === 1,
+        liked: i !== 1,
         garment: 'סוודר פסים',
         verdict: i % 2 ? 'כדאי לקנות' : 'הייתי מוותר',
         summary: 'הגוון מתאים לך, אבל יש לך סוודר דומה',
         advice: 'הייתי משלב עם הג׳ינס הכחול ונעלי הספורט.',
       };
     });
+    const direct = gallery[2];
+    direct.garment = 'פריט שמור';
+    for (const key of ['tryon', 'summary', 'advice', 'verdict'])
+      delete direct[key];
     const site = 'https://hagayo.github.io/WARDROBELY/';
     let purchases = 0;
     const fake = 'reviews.' + (Date.now() + 600000) + '.test';
@@ -111,8 +115,16 @@ test('liked: all decisions, owner heart, detail swap, expiry and responsive SPA'
     assert.equal(page.url(), site + '?view=liked');
     assert.equal(await page.locator('.review-tile').count(), 30);
     assert.equal(await tile.locator('strong').textContent(), 'הייתי מוותר');
-    await tile.locator('.review-heart').click();
     await tile.locator('[aria-pressed=true]').waitFor();
+    const plain = page.locator('.review-tile').nth(1);
+    await plain.locator('.review-open').click();
+    await page.getByRole('heading', { name: 'פריט שמור' }).waitFor();
+    assert.equal(
+      await page.locator('#reviewDetails .review-toggle').count(),
+      0,
+    );
+    assert.equal(await page.locator('#reviewDetails img').count(), 1);
+    await page.keyboard.press('Escape');
     await tile.locator('.review-open').click();
     const dialog = page.locator('#reviewDetails[open]');
     await dialog.getByText(gallery[0].advice).waitFor();
@@ -134,8 +146,6 @@ test('liked: all decisions, owner heart, detail swap, expiry and responsive SPA'
       if (process.env.WARDROBE_FIXTURES)
         await page.screenshot({ path: '/tmp/liked' + w + '.jpg' });
     }
-    await dialog.locator('.review-heart').click();
-    await dialog.locator('[aria-pressed=false]').waitFor();
     const buy = dialog.locator('.review-buy');
     await buy.click();
     await dialog.getByText('ניקוי הרקע נכשל.', { exact: false }).waitFor();
@@ -147,17 +157,26 @@ test('liked: all decisions, owner heart, detail swap, expiry and responsive SPA'
     await dialog.getByText('✓ קניתי').waitFor();
     assert.ok(await buy.isDisabled());
     assert.equal(purchases, 2);
-    assert.equal(gallery[0].liked, false);
+    assert.equal(gallery[0].liked, true);
     await page.keyboard.press('Escape');
     await tile.getByText('✓ קניתי').waitFor();
     await page.locator('nav [data-page=items]').click();
     await page.locator('[data-item="sweater-007"] img').waitFor();
     await page.locator('nav [data-page=liked]').click();
-    await tile.locator('[aria-pressed=false]').waitFor();
-    assert.equal(patches, 2);
+    await tile.locator('[aria-pressed=true]').waitFor();
+    assert.equal(patches, 0);
     await page.locator('nav [data-page=suitcase]').click();
     await page.locator('nav [data-page=liked]').click();
     await tile.getByText('✓ קניתי').waitFor();
+    await tile.locator('.review-open').click();
+    await dialog.locator('.review-heart').click();
+    await page.locator('#reviewDetails[open]').waitFor({ state: 'detached' });
+    assert.equal(patches, 1);
+    assert.equal(await page.locator('.review-tile').count(), 29);
+    assert.equal(
+      await tile.locator('.review-open').getAttribute('aria-label'),
+      'הגדלת פריט שמור',
+    );
     expired = true;
     await tile.locator('.review-heart').click();
     await tile.locator('a.review-bot').waitFor();

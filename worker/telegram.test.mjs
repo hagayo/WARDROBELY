@@ -272,7 +272,10 @@ try {
     await update('היום');
     assert.match(sent.pop().text, /עדיין/);
     await update('/start');
-    assert.equal(sent.pop().reply_markup.keyboard.flat().length, 6);
+    assert.deepEqual(sent.pop().reply_markup.keyboard.flat(), [
+      '👔 הלוקים של היום', '✨ לוק חדש', '👕 הארון שלי', '💡 השראה',
+      '🧳 מזוודה', '🛍️ כדאי לקנות?',
+    ]);
     await update('✨ לוק חדש');
     assert.equal(plans.length, 0);
     await update('מזוודה', { user: '123' });
@@ -587,10 +590,12 @@ try {
   });
   async function purchaseChoice(){
     await update('private caption',{photoId:'ref',sourceMessage:String(serial)});
-    return sent.at(-1).reply_markup.inline_keyboard.flat().find(x=>x.text==='כדאי לי לקנות?').callback_data;
+    const options = await openMenu('כדאי לקנות?');
+    assert.deepEqual(options.map(x => x.text), ['שמירה', 'כדאי לי?']);
+    return options[1].callback_data;
   }
   const reviewIndex='purchases/index.json';
-  await test('purchase: one fitting, negative retained, owner only, gallery grant scoped to reviews, no wardrobe/archive change',async()=>{
+  await test('purchase: one fitting, negative private until liked, owner only, gallery grant scoped to reviews, no wardrobe/archive change',async()=>{
     const before=await read('wardrobe/catalog.json'), archive=await read('archive/index.json');
     const n=edits.length,p=plans.length;
     assert.deepEqual(await publicRows(reviewIndex),[]);
@@ -604,28 +609,36 @@ try {
     assert.equal(edits.at(-1).images.length,4);
     assert.match(edits.at(-1).images[1].image_url,/^data:image\/jpeg;base64,/);
     assert.ok(!JSON.stringify(plans.at(-1)).includes('private caption'));
-    const [row]=await publicRows(reviewIndex);
+    assert.deepEqual(await publicRows(reviewIndex), []);
+    const state = await read(reviewIndex);
+    assert.equal(state.version, 2);
+    assert.deepEqual(state.favorites, []);
+    const [row] = state.pending;
     assert.equal(row.verdict,'הייתי מוותר');
     assert.equal(row.liked,false);
-    for(const k of [row.original,row.tryon])assert.equal((await fetch(new URL(k,base))).status,200);
+    for(const k of [row.original,row.tryon])assert.equal((await fetch(new URL(k,base))).status,404);
     assert.deepEqual(await read('wardrobe/catalog.json'),before);
     assert.deepEqual(await read('archive/index.json'),archive);
     const photo=photos().at(-1);
     assert.ok(photo.caption.includes(row.advice));
-    const [[heart,buy],[link]]=photo.markup.inline_keyboard;
+    assert.deepEqual(photo.markup.inline_keyboard.flat().map(x=>x.text), ['❤️ אהבתי','🛍️ קניתי']);
+    const [[heart,buy]]=photo.markup.inline_keyboard;
     assert.equal(buy.callback_data,'buy:'+row.id);
     await cb(heart.callback_data,{actor:'123'});
-    assert.equal((await publicRows(reviewIndex))[0].liked,false);
+    assert.deepEqual(await publicRows(reviewIndex), []);
     await cb(heart.callback_data);
     await cb(heart.callback_data);
     assert.equal((await publicRows(reviewIndex))[0].liked,true);
+    for(const k of [row.original,row.tryon])assert.equal((await fetch(new URL(k,base))).status,200);
+    await update('בגדים שאהבתי');
+    const link = sent.at(-1).reply_markup.inline_keyboard[0][0];
     const ticket=new URLSearchParams(new URL(link.url).hash.slice(1)).get('reviews');
     assert.ok(ticket&&!JSON.stringify(row).includes(ticket));
     const patch=async(token,data)=>fetch(new URL('api/purchases/'+row.id+'/like',base),{method:'PATCH',headers:{Authorization:'Bearer '+token,'Content-Type':'application/json'},body:JSON.stringify(data)});
     for(const key of [publisher,bridge,'bad',ticket+'a',(await grant()).token])assert.equal((await patch(key,{liked:false})).status,401);
     assert.equal((await patch(ticket,{liked:false,advice:'changed'})).status,400);
     assert.equal((await patch(ticket,{liked:false})).status,200);
-    assert.equal((await publicRows(reviewIndex))[0].liked,false);
+    assert.deepEqual(await publicRows(reviewIndex), []);
     await post('api/looks',form(iso+'-01'),ticket,401);
     await cb(choice);
     assert.equal(edits.length,n+1);
@@ -637,6 +650,54 @@ try {
     assert.deepEqual(await read(reviewIndex),before);
     assert.equal(edits.length,n+1);
   });
+  await test('button first: save original once, open gallery and consume no quota', async () => {
+    const counts = [plans.length, edits.length, cutouts.length];
+    const usage = await read('internal/telegram-paid.json');
+    await update('🛍️ כדאי לקנות?');
+    const ask = sent.at(-1);
+    assert.match(ask.text, /שלח תמונה/);
+    await update('', { photoId:'shirt', sourceMessage:String(serial), user:'123' });
+    await update('', { photoId:'shirt', sourceMessage:String(serial) });
+    const options = sent.at(-1).reply_markup.inline_keyboard.flat();
+    assert.deepEqual(options.map(x => x.text), ['שמירה','כדאי לי?']);
+    const [save, check] = options.map(x => x.callback_data);
+    await Promise.all([cb(save), cb(save)]);
+    const link = sent.at(-1).reply_markup.inline_keyboard[0][0];
+    assert.equal(new URL(link.url).search, '?view=liked');
+    assert.equal(link.text, 'בגדים שאהבתי');
+    await cb(check);
+    const rows = await publicRows(reviewIndex);
+    assert.equal(rows.length, 1);
+    assert.equal(rows[0].liked, true);
+    assert.ok(!rows[0].tryon && !rows[0].advice);
+    const response = await fetch(new URL(rows[0].original, base));
+    assert.equal(response.status, 200);
+    assert.equal(Buffer.from(await response.arrayBuffer()).includes('private camera'), false);
+    assert.deepEqual(await read('internal/telegram-paid.json'), usage);
+    assert.deepEqual([plans.length, edits.length, cutouts.length], counts);
+  });
+  await test('closet and inspiration prompts replace pending shopping without paid calls', async () => {
+    const count = plans.length;
+    await update('כדאי לקנות?');
+    const cancel = sent.at(-1).reply_markup.inline_keyboard[0][1].callback_data;
+    await update('💡 השראה');
+    await cb(cancel);
+    await update('', { photoId:'ref', sourceMessage:String(serial) });
+    assert.match(sent.at(-1).reply_markup.inline_keyboard[0][0].text, /בלוק המקורי/);
+    await update('👕 הארון שלי');
+    await cb(sent.at(-1).reply_markup.inline_keyboard.flat().find(x=>x.text==='📷 הוספת פריט').callback_data);
+    await update('', { photoId:'ref', sourceMessage:String(serial) });
+    const options = sent.at(-1).reply_markup.inline_keyboard.flat();
+    assert.equal(options.length, 8);
+    assert.equal(options[0].text, 'חולצה');
+    assert.ok(!options.some(x=>x.text.includes('לוק')));
+    await cb(options.at(-1).callback_data);
+    await update('', { photoId:'ref', sourceMessage:String(serial) });
+    const legacy = sent.at(-1).reply_markup.inline_keyboard[1][0].callback_data.replace(':shop', ':purchase');
+    await cb(legacy);
+    await cb(legacy);
+    assert.equal(plans.length, count);
+  });
   await test('purchase: purge both evicted photos at 30, never publish unindexed files',async()=>{
     const rows=Array.from({length:30},(_,i)=>{
       const id=String(i).padStart(24,'0');
@@ -646,6 +707,10 @@ try {
     const last=rows.at(-1);
     for(const k of [last.original,last.tryon])await bucket.put(k,jpg(1));
     await cb(await purchaseChoice());
+    assert.deepEqual((await publicRows(reviewIndex)).map(x=>x.id),rows.map(x=>x.id));
+    assert.ok(await bucket.head(last.original));
+    const favorite = photos().at(-1).markup.inline_keyboard[0][0].callback_data;
+    await cb(favorite);
     const kept=await publicRows(reviewIndex);
     assert.equal(kept.length,30);
     assert.equal(kept[1].id,rows[0].id);
@@ -674,7 +739,7 @@ try {
       previousDownloads = downloads.length;
     await update('📷 הוספת פריט');
     assert.match(sent.at(-1).text, /JPG/);
-    assert.ok(!sent.at(-1).reply_markup.inline_keyboard);
+    await cb(sent.at(-1).reply_markup.inline_keyboard[0][0].callback_data);
     const before = sent.length;
     await update('', {
       user: '123',
@@ -691,7 +756,7 @@ try {
     assert.equal(prompt.reply_parameters.message_id, 51);
     assert.deepEqual(
       prompt.reply_markup.inline_keyboard.flat().map((x) => x.text),
-      ['תמונה שלי', 'תמונת השראה', 'כדאי לי לקנות?', 'ביטול'],
+      ['תמונה שלי', 'תמונת השראה', 'כדאי לקנות?', 'ביטול'],
     );
     const choices = await openMenu();
     assert.equal(choices.length, 10);
@@ -977,6 +1042,57 @@ try {
     await cb('buy:'+id);
     assert.match(sent.at(-1).text,/לא זמין/);
     assert.deepEqual(await read(key),before);
+  });
+  await test('buy without heart: a result outside the 30 favorites can be bought once without changing the gallery', async () => {
+    const favorites = Array.from({length:30}, (_, i) => {
+      const id = String(i + 100).padStart(24,'0');
+      return {id, liked:true, original:'purchases/'+id+'/original.jpg'};
+    });
+    await put(reviewIndex, favorites);
+    await update('🛍️ כדאי לקנות?');
+    await update('', { photoId:'buyonly', sourceMessage:String(serial) });
+    const [save, check] = sent.at(-1).reply_markup.inline_keyboard[0];
+    await cb(check.callback_data);
+    await cb(save.callback_data);
+    const [[heart, buy]] = photos().at(-1).markup.inline_keyboard;
+    assert.equal(buy.callback_data, 'buy:' + check.callback_data.split(':')[1]);
+    const n = edits.length;
+    const before = await read('wardrobe/catalog.json');
+    await cb(buy.callback_data);
+    await cb(buy.callback_data);
+    assert.equal((await read('wardrobe/catalog.json')).items.length, before.items.length + 1);
+    assert.equal(edits.length, n);
+    assert.deepEqual(await publicRows(reviewIndex), favorites);
+    await cb(heart.callback_data);
+    const rows = await publicRows(reviewIndex);
+    assert.equal(rows.length, 30);
+    assert.equal(rows[0].id, buy.callback_data.slice(4));
+    assert.ok(rows[0].itemId);
+    assert.equal(rows.at(-1).id, favorites[28].id);
+  });
+  await test('photo only favorite: category selection and closet copy survive FIFO eviction', async () => {
+    const save = async () => {
+      await update('כדאי לקנות?');
+      await update('', {photoId:'saveonly',sourceMessage:String(serial)});
+      await cb(sent.at(-1).reply_markup.inline_keyboard[0][0].callback_data);
+    };
+    const n = plans.length;
+    await save();
+    const rows = await publicRows(reviewIndex);
+    const [saved] = rows;
+    assert.equal(rows.length, 30);
+    assert.equal(saved.tryon, undefined);
+    await cb('buy:' + saved.id);
+    const category = sent.at(-1).reply_markup.inline_keyboard.flat().find(x => x.text === 'מעיל');
+    await cb(category.callback_data);
+    const item = (await read('wardrobe/catalog.json')).items.at(-1);
+    assert.equal(item.description, 'מעיל');
+    await put(reviewIndex,[...rows.slice(1),saved]);
+    await save();
+    assert.equal((await publicRows(reviewIndex)).length,30);
+    assert.equal(await bucket.head(saved.original),null);
+    assert.ok(await bucket.head(item.image));
+    assert.equal(plans.length,n);
   });
   await test('Telegram upload: failed foreground service keeps original private and allows retry',async()=>{
     const key='wardrobe/catalog.json';

@@ -2,6 +2,19 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
+## 6.3 - explicit favorites
+
+The existing Telegram bridge keeps the same owner checks, text, photo, document and callback fields. No new secrets, Make scenarios or scheduled tasks are needed. The menu changes take effect with the updated Worker and a fresh /start. Publish the matching website before enabling photo-only saves. Keep the current R2 binding and secrets. The existing WARDROBE_IMAGES binding is needed for adding a garment to the closet, including קניתי. Saving the original and marking a favorite work without it.
+
+- כדאי לקנות? prompts for the next photo. The prompt expires after 10 minutes or on cancellation or replacement. Sending a photo first also works. A legacy purchase button opens the choices without running a paid check.
+- שמירה stores the original JPEG after camera metadata filtering. It returns a private, short-lived gallery link. The saved photo itself is public. The gallery asks for a category if the owner later buys an unclassified item.
+- כדאי לי? uses the existing paid quota only after the explicit choice. The result has two actions. אהבתי publishes the favorite with the recommendation and fitting. קניתי uses the original for the existing idempotent closet operation. It does not change favorite status.
+- GET /purchases/index.json and purchase image routes expose only explicitly liked rows. The website supports rows without a tryon or advice. Removing a heart hides the row and its images from the public gallery. Previously liked 6.2 rows stay visible in their existing order.
+- Keep the R2 bucket private. Its purchases/index.json is an internal ledger, distinct from the filtered GET response. A single conditional write keeps 30 favorites in save order and up to 30 non-public entries so Telegram actions on earlier results can still work. A paid check never removes a favorite. On the 31st save the oldest favorite leaves the list. Cleanup targets only its purchase images, never an independent closet copy.
+- Before deployment back up the existing Worker configuration and purchase index and objects. On the first change the Worker writes a version 2 object with favorites and pending arrays. The 6.2 Worker rejects this format, preventing it from publishing private checks after rollback. Restore compatible data and code together.
+
+For offline checks run npm test in worker/ and node --test tests/*.test.* worker/inspirations.test.cjs at the repository root with Playwright and Chromium installed. The tests mock provider calls and use local storage. After an approved release verify /health reports wardrobely-6.3 and backgroundRemovalConfigured is true. With permission to publish a test photo, check שמירה opens the gallery through its button. Test a paid review only with explicit approval.
+
 ## Routes
 
 GET /health reports version, state presence and secret configuration. GET /wardrobe/catalog.json, /profile/full-body.jpg, /archive/index.json, /today.json and catalog/archive images are public. Read today.json via the Worker only. The old R2 object with that name is ignored.
@@ -90,7 +103,7 @@ See [the feature design](../docs/suitcase-5.9.md).
 ## 6.0
 Edit the ES modules under src/. Model instructions for wardrobe looks and inspirations live in src/prompts/. The scheduled ChatGPT prompt is still managed separately in daily-task.he.md. Telegram transport, upload flow, delivery, catalog, archive, grants, quota and model requests are separate modules. Wrangler starts at src/index.js. For a manual dashboard deployment run npm install and npm test in worker/ and copy the entire generated dist/worker.js as one file. Don't edit the bundle by hand.
 
-## 6.1 - purchase checks
+## 6.1 - purchase checks (historical)
 
 Paste **worker/dist/worker.js** into the existing Cloudflare Worker and deploy. Keep all existing bindings and secrets. Check /health for wardrobely-6.1. The existing Make bridge forwards the same photo and callback fields. No migration or daily task change is needed. Send /start to refresh a cached Telegram keyboard.
 

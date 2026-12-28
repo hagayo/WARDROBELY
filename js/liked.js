@@ -79,6 +79,18 @@ const likedGallery = (() => {
         if (data.id !== row.id || typeof data.liked !== 'boolean')
           throw Error();
         row.liked = data.liked;
+        if (!row.liked) {
+          if (
+            dialog.open &&
+            dialog.querySelector('[data-review="' + row.id + '"]')
+          )
+            dialog.close();
+          root
+            .querySelector('[data-review="' + row.id + '"]')
+            ?.closest('.review-tile')
+            ?.remove();
+          if (!root.querySelector('.review-tile')) emptyGallery();
+        }
       } catch {
         notice.textContent = 'השמירה נכשלה. נסה שוב.';
       } finally {
@@ -196,11 +208,9 @@ const likedGallery = (() => {
     const heading = create('div', 'review-heading');
     heading.append(title, heart(row, copy));
     copy.prepend(heading);
-    copy.append(
-      create('strong', null, row.verdict),
-      create('p', null, row.advice),
-      buy(row, copy),
-    );
+    if (row.verdict) copy.append(create('strong', null, row.verdict));
+    if (row.advice) copy.append(create('p', null, row.advice));
+    copy.append(buy(row, copy));
     function swap(kind) {
       const other = kind === 'original' ? 'tryon' : 'original';
       const small = create('button', 'review-toggle');
@@ -214,7 +224,8 @@ const likedGallery = (() => {
       };
       frame.replaceChildren(photo(row, kind), small);
     }
-    swap('original');
+    if (row.tryon) swap('original');
+    else frame.append(photo(row, 'original'));
     dialog.replaceChildren(close, frame, copy);
     dialog.showModal();
     dialog.scrollTop = 0;
@@ -224,16 +235,27 @@ const likedGallery = (() => {
   };
   function tile(row) {
     const box = create('div', 'review-tile');
-    const heading = create('div', 'review-heading');
     const open = create('button', 'review-open');
-    open.setAttribute('aria-label', 'הגדלה והמלצה מלאה על ' + row.garment);
+    open.setAttribute(
+      'aria-label',
+      (row.tryon ? 'הגדלה והמלצה מלאה על ' : 'הגדלת ') + row.garment,
+    );
     open.append(photo(row, 'original'));
     open.onclick = () => details(row);
-    heading.append(create('strong', null, row.verdict));
     const actions = create('div', 'review-actions');
     actions.append(buy(row, box), heart(row, box));
-    box.prepend(heading, create('p', null, row.summary), open, actions);
+    if (row.verdict) {
+      const heading = create('div', 'review-heading');
+      heading.append(create('strong', null, row.verdict));
+      box.prepend(heading, create('p', null, row.summary));
+    }
+    box.append(open, actions);
     return box;
+  }
+  function emptyGallery() {
+    const empty = create('p', null, 'עדיין אין בגדים שמורים. ');
+    empty.append(botLink('לפתיחת הבוט'));
+    root.replaceChildren(empty);
   }
   async function show(media) {
     const current = ++loadNumber;
@@ -248,22 +270,17 @@ const likedGallery = (() => {
       const data = await r.json();
       if (current !== loadNumber) return;
       if (!Array.isArray(data)) throw Error();
-      const rows = data
-        .slice(0, 30)
-        .filter(
+      const rows = data.filter((row) => row.liked === true).slice(0, 30);
+      if (
+        !rows.every(
           (x) =>
             /^[a-f0-9]{24}$/.test(x.id) &&
-            ['original', 'tryon'].every(
-              (kind) => x[kind] === 'purchases/' + x.id + '/' + kind + '.jpg',
-            ),
-        );
-      if (rows.length !== Math.min(data.length, 30)) throw Error();
-      if (!rows.length) {
-        const empty = create('p', null, 'עדיין לא בדקת בגדים. ');
-        empty.append(botLink('לבדיקת בגד בטלגרם'));
-        root.replaceChildren(empty);
-        return;
-      }
+            x.original === 'purchases/' + x.id + '/original.jpg' &&
+            (x.tryon == null || x.tryon === 'purchases/' + x.id + '/tryon.jpg'),
+        )
+      )
+        throw Error();
+      if (!rows.length) return emptyGallery();
       const grid = create('div', 'review-grid');
       grid.append(...rows.map(tile));
       root.replaceChildren(grid);
@@ -271,7 +288,7 @@ const likedGallery = (() => {
       if (current !== loadNumber) return;
       const retry = create('button', null, 'ניסיון חוזר');
       retry.onclick = () => show(media);
-      const error = create('p', null, 'לא ניתן לטעון את הבדיקות. ');
+      const error = create('p', null, 'לא ניתן לטעון את הבגדים השמורים. ');
       error.append(retry);
       root.replaceChildren(error);
     }

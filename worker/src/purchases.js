@@ -2,6 +2,7 @@ import {
   indexKey,
   limit,
   garmentKinds,
+  garmentNames,
   reviewKind,
   readReviews,
 } from './review-index.js';
@@ -39,16 +40,25 @@ async function changeReviews(bucket, apply) {
   for (let attempt = 0; attempt < 8; attempt++) {
     const { rows, etag } = await readReviews(bucket);
     const result = apply(rows);
-    const removed = rows.splice(limit);
-    const saved = await bucket.put(indexKey, JSON.stringify(rows), {
-      onlyIf: etag ? { etagMatches: etag } : { etagDoesNotMatch: '*' },
-      httpMetadata: { contentType: 'application/json' },
-    });
+    // One CAS moves a result between pending buttons and favorites. A new
+    // check can displace only another pending result, never a favorite.
+    const favorites = rows.filter((row) => row.liked === true);
+    const pending = rows.filter((row) => row.liked !== true);
+    const removed = [...favorites.splice(limit), ...pending.splice(limit)];
+    const kept = [...favorites, ...pending];
+    const saved = await bucket.put(
+      indexKey,
+      JSON.stringify({ version: 2, favorites, pending }),
+      {
+        onlyIf: etag ? { etagMatches: etag } : { etagDoesNotMatch: '*' },
+        httpMetadata: { contentType: 'application/json' },
+      },
+    );
     if (!saved) continue;
     const keys = removed
       .filter(
         (x) =>
-          /^[a-f0-9]{24}$/.test(x.id) && !rows.some((row) => row.id === x.id),
+          /^[a-f0-9]{24}$/.test(x.id) && !kept.some((row) => row.id === x.id),
       )
       .flatMap((x) => ['original', 'tryon'].map((k) => pathFor(x.id, k)));
     if (keys.length)
@@ -64,7 +74,11 @@ export async function selectReview(bucket, id, liked) {
   const review = await changeReviews(bucket, (rows) => {
     const entry = rows.find((x) => x.id === id);
     requireValid(entry, 404);
-    entry.liked = liked;
+    if (entry.liked !== liked) {
+      rows.splice(rows.indexOf(entry), 1);
+      entry.liked = liked;
+      rows.unshift(entry);
+    }
     return entry;
   });
   return describeReview(review, (await readState(bucket, catalogKey)).value);
@@ -79,7 +93,7 @@ function describeReview(entry, catalog) {
 export async function buyReview(env, id, kind) {
   const bucket = env.WARDROBE_BUCKET;
   const { rows } = await readReviews(bucket);
-  const entry = rows.slice(0, limit).find((row) => row.id === id);
+  const entry = rows.find((row) => row.id === id);
   requireValid(entry && entry.original === pathFor(id, 'original'), 404);
   const current = describeReview(
     entry,
@@ -98,13 +112,21 @@ export async function buyReview(env, id, kind) {
     type: 'image/jpeg',
   });
   const file = await cleanItemPhoto(env.WARDROBE_IMAGES, source);
-  const receipt = await addItem(bucket, category, entry.garment, file, {
-    purchaseId: id,
-  });
+  const receipt = await addItem(
+    bucket,
+    category,
+    entry.tryon ? entry.garment : garmentNames[category],
+    file,
+    {
+      purchaseId: id,
+    },
+  );
   return { ...current, category, ...receipt };
 }
 export async function publicReviews(bucket, key) {
-  const rows = (await readReviews(bucket)).rows.slice(0, limit);
+  const rows = (await readReviews(bucket)).rows
+    .filter((row) => row.liked === true)
+    .slice(0, limit);
   if (key === indexKey) {
     if (!rows.length) return json([]);
     const { value } = await readState(bucket, catalogKey);
@@ -219,7 +241,24 @@ async function analyze(env, source, items, preferences) {
   };
 }
 
-// Paid work is claimed once per original upload. Only complete pairs become visible.
+// A direct save only writes a sanitized original. No fitting, quota or Images binding.
+export async function saveFavorite(bucket, id, file) {
+  requireValid(/^[a-f0-9]{24}$/.test(id));
+  const original = pathFor(id, 'original');
+  await createImage(bucket, original, await jpeg(file));
+  await changeReviews(bucket, (rows) => {
+    if (rows.some((row) => row.id === id)) return;
+    rows.unshift({
+      id,
+      original,
+      createdAt: new Date().toISOString(),
+      garment: 'פריט שמור',
+      liked: true,
+    });
+  });
+}
+
+// A completed check remains private until the owner taps the heart.
 export async function reviewGarment(env, id, file) {
   requireValid(/^[a-f0-9]{24}$/.test(id));
   const bucket = env.WARDROBE_BUCKET;

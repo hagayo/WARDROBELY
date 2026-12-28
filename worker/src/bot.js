@@ -13,14 +13,19 @@ import {
   closetButton,
   suitcaseButton,
   purchaseButton,
+  inspireButton,
 } from './telegram.js';
 import { deliver, feedback } from './delivery.js';
-import { uploadHint, offerUpload, acceptUpload } from './uploads.js';
+import {
+  requestPhoto,
+  clearPhotoRequest,
+  offerUpload,
+  acceptUpload,
+} from './uploads.js';
 import { newLooks } from './looks.js';
 
 async function closet(env, page = 0, edit) {
   const { items } = (await readState(env.WARDROBE_BUCKET, catalogKey)).value;
-  if (!items.length) return say(env, 'הארון ריק');
   const rows = items
     .slice(page * 7, page * 7 + 7)
     .map((x) => [button(x.description.slice(0, 52), 'i:' + x.id)]);
@@ -28,8 +33,11 @@ async function closet(env, page = 0, edit) {
   if (page > 0) nav.push(button('הקודם', 'p:' + (page - 1)));
   if (items.length > page * 7 + 7) nav.push(button('הבא', 'p:' + (page + 1)));
   if (nav.length) rows.push(nav);
-  rows.push([{ text: '👕 הארון שלי', url: site + '?view=items' }]);
-  const text = 'בחר פריט לצפייה או להסרה',
+  rows.push([
+    button(addButton, 'closet:add'),
+    { text: closetButton, url: site + '?view=items' },
+  ]);
+  const text = items.length ? 'בחר פריט לצפייה או להסרה' : 'הארון ריק',
     reply_markup = { inline_keyboard: rows };
   if (edit)
     return telegram(env, 'editMessageText', {
@@ -47,6 +55,15 @@ async function action(env, u) {
       callback_query_id: u.callback,
       text,
     }).catch(() => {});
+  if (u.data === 'closet:add') {
+    await ack();
+    return requestPhoto(env, 'item', u.update);
+  }
+  const stop = /^stop:(\d{1,16})$/.exec(u.data);
+  if (stop) {
+    const cancelled = await clearPhotoRequest(env, stop[1]);
+    return ack(cancelled ? 'בוטל' : 'הבקשה כבר הסתיימה');
+  }
   if (/^bought:[a-f0-9]{24}$/.test(u.data)) return ack('הקנייה כבר נרשמה');
   const buy = /^buy:([a-f0-9]{24})(?::([a-z]+))?$/.exec(u.data);
   if (buy) return purchaseGarment(env, u, buy[1], buy[2], ack);
@@ -101,6 +118,17 @@ async function action(env, u) {
   await change([]).catch(() => {});
   return say(env, 'הפריט הוסר מהארון');
 }
+const photoActions = new Map([
+  [purchaseButton, 'shop'],
+  ['כדאי לקנות?', 'shop'],
+  ['🛍️ כדאי לי לקנות?', 'shop'],
+  ['כדאי לי לקנות?', 'shop'],
+  ['כדאי לי לקנות את הבגד הזה?', 'shop'],
+  [inspireButton, 'inspire'],
+  ['השראה', 'inspire'],
+  [addButton, 'item'],
+]);
+
 async function telegramUpdate(env, u) {
   const callback = Boolean(u.callback),
     owner = env.TELEGRAM_CHAT_ID;
@@ -117,17 +145,21 @@ async function telegramUpdate(env, u) {
     return json({ ignored: true });
   const text = (u.text || '').trim();
   try {
-    if (callback) await action(env, u);
-    else if (u.photoId || u.documentId) await offerUpload(env, u);
-    else if (
-      [
-        purchaseButton,
-        'כדאי לי לקנות?',
-        'כדאי לי לקנות את הבגד הזה?',
-        'בגדים שאהבתי',
-        '/start wardrobely_likes',
-      ].includes(text)
-    )
+    if (callback) {
+      await action(env, u);
+      return json({ ok: true });
+    }
+    if (u.photoId || u.documentId) {
+      await offerUpload(env, u);
+      return json({ ok: true });
+    }
+    const mode = photoActions.get(text);
+    if (mode) {
+      await requestPhoto(env, mode, u.update);
+      return json({ ok: true });
+    }
+    await clearPhotoRequest(env);
+    if (['בגדים שאהבתי', '/start wardrobely_likes'].includes(text))
       await openReviews(env);
     else if (text === 'היום' || text === todayButton) {
       const date = localDate();
@@ -147,7 +179,6 @@ async function telegramUpdate(env, u) {
         ],
       });
     } else if (text === closetButton) await closet(env);
-    else if (text === addButton) await say(env, uploadHint);
     else if (/^לוק\s*:\s*\S/u.test(text))
       await newLooks(env, u.update, text.replace(/^לוק\s*:\s*/u, ''));
     else if (text === newButton || /^לוק\s*:$/.test(text))

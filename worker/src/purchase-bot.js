@@ -11,7 +11,7 @@ import { buyReview, reviewGarment, selectReview } from './purchases.js';
 import { monthlyRequestLimit } from './quota.js';
 import { signTicket, ticketLifetime } from './grants.js';
 
-async function gallery(env) {
+export async function gallery(env) {
   // Short-lived, review-only link for the verified private chat. Never use a long-lived key in a URL.
   let url = site + '?view=liked';
   if (env.LOOK_PUBLISH_TOKEN?.length >= 32) {
@@ -24,25 +24,22 @@ async function gallery(env) {
   return { text: 'בגדים שאהבתי', url };
 }
 export async function openReviews(env) {
-  return say(
-    env,
-    'שלח תמונה של בגד ובחר ״כדאי לי לקנות?״. הבדיקה כוללת המלצה והדמיה אחת בתשלום. הקישור מאפשר לסמן לב או ״קניתי״ למשך 10 דקות. שמור אותו לעצמך.',
-    { inline_keyboard: [[await gallery(env)]] },
-  );
+  return say(env, 'הקישור האישי מאפשר עריכה למשך 10 דקות. שמור אותו לעצמך.', {
+    inline_keyboard: [[await gallery(env)]],
+  });
 }
-async function markup(env, entry) {
+function markup(entry) {
   return {
     inline_keyboard: [
       [
         button(
-          entry.liked ? '♥ אהבתי' : '♡ אהבתי',
+          entry.liked ? '✓ אהבתי' : '❤️ אהבתי',
           'heart:' + entry.id + ':' + (entry.liked ? '0' : '1'),
         ),
         entry.itemId
           ? button('✓ קניתי', 'bought:' + entry.id)
-          : button('קניתי', 'buy:' + entry.id),
+          : button('🛍️ קניתי', 'buy:' + entry.id),
       ],
-      [await gallery(env)],
     ],
   };
 }
@@ -60,7 +57,7 @@ async function refreshReview(env, u, entry) {
   await telegram(env, 'editMessageReplyMarkup', {
     chat_id: env.TELEGRAM_CHAT_ID,
     message_id: Number(u.messageId),
-    reply_markup: await markup(env, entry),
+    reply_markup: markup(entry),
   }).catch(() => {});
 }
 export async function purchaseGarment(env, u, id, kind, ack) {
@@ -73,7 +70,7 @@ export async function purchaseGarment(env, u, id, kind, ack) {
       const buttons = Object.entries(garmentNames).map(([type, label]) =>
         button(label, 'buy:' + id + ':' + type),
       );
-      return say(env, 'מה סוג הפריט בבדיקה הישנה?', {
+      return say(env, 'מה סוג הפריט?', {
         inline_keyboard: [
           buttons.slice(0, 2),
           buttons.slice(2, 4),
@@ -95,7 +92,7 @@ export async function checkPurchase(env, id, file, finish) {
   if (result.status !== 'saved')
     return {
       limit: 'הגעת למכסה של ' + monthlyRequestLimit + ' בקשות החודש',
-      duplicate: 'הבקשה כבר טופלה. בדוק את ״בגדים שאהבתי״.',
+      duplicate: 'הבקשה כבר טופלה. לא בוצעה בדיקה נוספת.',
       unavailable: 'חסרה תמונת גוף או הגדרה ליצירת הדמיות.',
       unclear: 'לא זיהיתי פריט אחד ברור. שלח צילום ממוקד של הבגד.',
     }[result.status];
@@ -107,10 +104,21 @@ export async function checkPurchase(env, id, file, finish) {
       [entry.garment + ' · ' + entry.verdict, entry.summary, entry.advice].join(
         '\n\n',
       ),
-      await markup(env, entry),
+      markup(entry),
     );
-    return 'הבדיקה נשמרה ב״בגדים שאהבתי״';
+    return 'הבדיקה הושלמה. לשמירה באתר הציבורי לחץ על ״אהבתי״.';
   } catch {
-    return 'הבדיקה נשמרה ב״בגדים שאהבתי״. שליחת התמונה נכשלה.';
+    await say(
+      env,
+      [
+        entry.garment,
+        entry.verdict,
+        entry.summary,
+        entry.advice,
+        'שליחת ההדמיה נכשלה.',
+      ].join('\n'),
+      markup(entry),
+    );
+    return 'הבדיקה הסתיימה ללא שליחת ההדמיה.';
   }
 }

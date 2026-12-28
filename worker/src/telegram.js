@@ -6,12 +6,13 @@ const todayButton = '👔 הלוקים של היום',
   newButton = '✨ לוק חדש',
   addButton = '📷 הוספת פריט',
   closetButton = '👕 הארון שלי',
-  purchaseButton = '🛍️ כדאי לי לקנות?',
+  purchaseButton = '🛍️ כדאי לקנות?',
+  inspireButton = '💡 השראה',
   suitcaseButton = '🧳 מזוודה';
 const menu = {
   keyboard: [
     [todayButton, newButton],
-    [addButton, closetButton],
+    [closetButton, inspireButton],
     [suitcaseButton, purchaseButton],
   ],
   resize_keyboard: true,
@@ -239,4 +240,5 @@ export {
   closetButton,
   suitcaseButton,
   purchaseButton,
+  inspireButton,
 };

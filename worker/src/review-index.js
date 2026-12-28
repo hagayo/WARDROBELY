@@ -15,9 +15,19 @@ export const garmentNames = {
 
 export async function readReviews(bucket) {
   const obj = await bucket.get(indexKey);
-  const rows = obj ? await obj.json() : [];
-  requireValid(Array.isArray(rows), 503);
-  return { rows, etag: obj?.etag };
+  const data = obj ? await obj.json() : [];
+  // Read legacy arrays in place. An older Worker rejects the new envelope
+  // instead of publishing private button state as a gallery after rollback.
+  if (Array.isArray(data)) return { rows: data, etag: obj?.etag };
+  requireValid(
+    data?.version === 2 &&
+      Array.isArray(data.favorites) &&
+      Array.isArray(data.pending) &&
+      data.favorites.every((x) => x?.liked === true) &&
+      data.pending.every((x) => x?.liked !== true),
+    503,
+  );
+  return { rows: [...data.favorites, ...data.pending], etag: obj.etag };
 }
 
 // Pre-6.2 reviews only contain a short garment name. Resolve known names
