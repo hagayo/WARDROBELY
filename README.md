@@ -1,10 +1,14 @@
 # WARDROBELY
 
+## 6.3 - Telegram favorites
+
+Choose **כדאי לקנות?** and send a garment photo. **שמירה** saves just the original and returns a gallery link. **כדאי לי?** requests one paid assessment and try-on. Only **אהבתי** publishes that assessment in the 30 most recently saved favorites. **קניתי** adds the garment to the closet independently. Use **הארון שלי** for adding closet items and **השראה** for outfit references. See [the 6.3 checks](worker/README.md#63---explicit-favorites).
+
 ## 6.2 - purchases and item photos
 
 Use קניתי from a review in Telegram or the owner gallery to add the original item to the closet. Telegram albums include visible photo numbers. Add the WARDROBE_IMAGES binding before deployment. See [setup and checks](worker/README.md#62---purchases-item-backgrounds-and-telegram-numbers).
 
-## 6.1 - shopping and try-on
+## 6.1 - shopping and try-on (historical)
 
 Send a garment to @WardrobelyBot and choose כדאי לי לקנות?. The public gallery at ?view=liked shows the most recent 30 completed reviews, including negative recommendations. The heart records the owner's own choice. See [deployment and access](worker/README.md#61---purchase-checks).
 

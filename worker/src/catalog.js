@@ -11,7 +11,7 @@ import {
   createImage,
 } from './core.js';
 import { cleanItemPhoto } from './item-photo.js';
-import { readReviews, limit } from './review-index.js';
+import { readReviews } from './review-index.js';
 import { ticketLifetime } from './grants.js';
 
 // Bootstrap from the existing catalog. Legacy UUIDs and Telegram hashes
@@ -69,7 +69,7 @@ async function addItem(
         return existing;
       }
       const { rows } = await readReviews(bucket);
-      const active = new Set(rows.slice(0, limit).map((row) => row.id));
+      const active = new Set(rows.map((row) => row.id));
       if (!active.has(purchaseId)) {
         if (pending) await bucket.delete(pending.image);
         throw json({ error: 'Review expired' }, 404);
