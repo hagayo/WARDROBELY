@@ -25,7 +25,7 @@ const schema = record({
   styles: { type: 'array', maxItems: 3, items: record(description) },
 });
 
-function hebrew(value, max, field) {
+export function hebrew(value, max, field) {
   if (typeof value !== 'string')
     throw new StyleError('missing_text', 'חסר טקסט בשדה ' + field + '.');
   // Formatting marks and line wrapping are common in Hebrew. Strip these

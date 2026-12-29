@@ -1,5 +1,9 @@
 # WARDROBELY
 
+## 6.6 - Selfie style review
+
+In the private owner chat choose **הארון שלי** then **איך אני נראה?**. Send one outfit photo, optionally describe the occasion, and confirm one paid review. **✨ המלצה לשדרוג הלוק** authorizes up to two additional requests to select a single available replacement and preview the change. The comparison places the original on the right and the edit on the left. [Acceptance checks and privacy](worker/README.md#66---selfie-style-review).
+
 ## 6.5.1 - המלצות סטייל
 
 The new site tab opens the last successful private analysis, including the recommended shades, styles and comparison image when available. Use the Telegram button to get a fresh ten-minute link or begin your first analysis. Reopening a report uses no model calls. [Checks and rollout](worker/README.md#651---style-report-and-diagnostics).

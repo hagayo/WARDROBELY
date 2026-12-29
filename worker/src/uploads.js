@@ -1,3 +1,4 @@
+import { occasionOffer } from './critique-bot.js';
 import { styleOffer } from './style-bot.js';
 import { selfieOffer } from './selfies.js';
 import { garmentNames } from './review-index.js';
@@ -34,6 +35,8 @@ const changeUploads = (bucket, apply) =>
 export async function requestPhoto(env, mode, update) {
   const bucket = env.WARDROBE_BUCKET;
   const prompt = {
+    critique:
+      'שלח תוך 10 דקות סלפי שבו רואים את הלוק, רצוי מכף רגל ועד ראש. הביקורת בתשלום ורק באישורך.',
     style:
       'שלח תוך 10 דקות צילום פנים אחד מול חלון באור יום אחיד, ללא מסנן או שמש ישירה. האבחון בתשלום ורק באישורך.',
     selfie:
@@ -80,6 +83,7 @@ function uploadMenu(id, mode) {
     button(label || garmentNames[kind], 'add:' + id + ':' + kind);
   const cancel = pick('cancel', 'ביטול');
   const back = [pick('back', 'חזרה'), cancel];
+  if (mode === 'critique') return occasionOffer(id);
   if (mode === 'style') return styleOffer(id);
   if (mode === 'selfie') return selfieOffer(id);
   if (mode === 'shop')
@@ -153,7 +157,10 @@ async function offerUpload(env, u) {
   ).slice(0, 24);
   const fresh = await changeUploads(env.WARDROBE_BUCKET, (records, now) => {
     if (records[id]) return null;
-    const mode = records.next?.mode || 'back';
+    const mode =
+      records.next?.mode === 'occasion'
+        ? 'critique'
+        : records.next?.mode || 'back';
     delete records.next;
     records[id] = {
       file,
@@ -162,6 +169,12 @@ async function offerUpload(env, u) {
       date: localDate(),
       expires: now + uploadChoiceMs,
     };
+    if (mode === 'critique') {
+      const expires = now + 10 * 60000;
+      records[id].step = 'occasion';
+      records[id].expires = expires;
+      records.next = { mode: 'occasion', id, update: u.update, expires };
+    }
     return mode;
   });
   if (!fresh) return;
@@ -174,6 +187,7 @@ async function offerUpload(env, u) {
   } catch (e) {
     await changeUploads(env.WARDROBE_BUCKET, (records) => {
       if (records[id]?.file && !records[id].busy) {
+        if (records.next?.id === id) delete records.next;
         delete records[id];
         return true;
       }
@@ -206,6 +220,7 @@ async function acceptUpload(env, u, id, kind, ack) {
       !row?.file ||
       row.mode === 'selfie' ||
       row.mode === 'style' ||
+      row.mode === 'critique' ||
       row.busy > now
     )
       return null;
