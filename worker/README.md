@@ -2,6 +2,17 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
+## 6.6 - Selfie style review
+
+Use the existing owner chat, Make mapping, bucket, Images binding and OpenAI credentials. The six main buttons, website and scheduled task are unchanged. Run `npm test` locally. After approval, back up the current Worker and settings, deploy the rebuilt `dist/worker.js` and check for `wardrobely-6.6` in `/health`.
+
+1. Open **הארון שלי** and **איך אני נראה?**. Send a Telegram photo or JPEG up to 12 MiB within ten minutes. Write a short occasion in a separate message or choose **דלג על האירוע**. Cancel before confirming to verify no photo download or model call.
+2. Only with permission to spend one request, choose **ביקורת בתשלום**. Check the Hebrew score out of ten, strengths, colors, clothing proportions, event fit if supplied and one practical observation. A photo without enough visible clothing should prompt a new photo and stop. An existing style report supplies just shade names, HEX values and style names.
+3. With a nonempty available closet and Images configured, the single **✨ המלצה לשדרוג הלוק** button lasts ten minutes. Only press it with permission for up to two further requests. The first compares the selfie and review with current available pieces. If there is no better choice it stops. Otherwise expect an explanation of one replacement before the second request edits the selfie using the selected item. If the last slot was used for selection, the text remains and no image is requested.
+4. Inspect one horizontal 2048×1536 JPEG. The right panel is the original fitted without cropping, the left is a generated edit. Verify identity, lighting, posture, unchanged garments, and fidelity to the selected piece visually. Offline tests check placement using synthetic images and simulated services. They cannot judge the model's visual accuracy.
+
+The shared monthly limit counts each attempted call separately. Duplicate confirmations cannot spend twice. The photo and comparison stay out of R2 and public pages. The private upload ledger holds the Telegram file reference, optional occasion and critique temporarily. Confirmation and upgrade stages each expire after ten minutes, with expired entries pruned on later ledger writes. Cancellation or claiming an upgrade removes the sensitive data from that entry. Telegram retains chat messages.
+
 ## 6.5.1 - Style report and diagnostics
 
 Publish the site changes before switching the Worker to the rebuilt bundle. Verify the version in `/health` is `wardrobely-6.5.1`. No storage migration, menu, secret or binding change is needed.

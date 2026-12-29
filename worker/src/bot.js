@@ -1,3 +1,4 @@
+import { acceptOccasion, critiqueAction } from './critique-bot.js';
 import { reviewHeart, openReviews, purchaseGarment } from './purchase-bot.js';
 import { catalogKey, json, readState, localDate, archiveKey } from './core.js';
 import { itemAction } from './catalog.js';
@@ -41,6 +42,7 @@ async function closet(env, page = 0, edit) {
   ]);
   rows.push([button('הוספת פריטים מסלפי', 'closet:selfie')]);
   rows.push([button('אבחון צבעים וסטייל', 'closet:style')]);
+  rows.push([button('איך אני נראה?', 'closet:critique')]);
   const text = items.length ? 'בחר פריט לצפייה או להסרה' : 'הארון ריק',
     reply_markup = { inline_keyboard: rows };
   if (edit)
@@ -59,6 +61,14 @@ async function action(env, u) {
       callback_query_id: u.callback,
       text,
     }).catch(() => {});
+  if (u.data === 'closet:critique') {
+    await ack();
+    return requestPhoto(env, 'critique', u.update);
+  }
+  const critique = /^fit:([a-f0-9]{24}):(skip|cancel|review|upgrade)$/.exec(
+    u.data,
+  );
+  if (critique) return critiqueAction(env, u, critique[1], critique[2], ack);
   if (u.data === 'closet:style' || u.data === 'style:new') {
     await ack();
     if (u.data === 'closet:style' && (await showStyle(env))) return;
@@ -143,6 +153,7 @@ const photoActions = new Map([
   [inspireButton, 'inspire'],
   ['השראה', 'inspire'],
   [addButton, 'item'],
+  ['איך אני נראה?', 'critique'],
 ]);
 
 async function telegramUpdate(env, u) {
@@ -174,6 +185,22 @@ async function telegramUpdate(env, u) {
       await requestPhoto(env, mode, u.update);
       return json({ ok: true });
     }
+    if (
+      text &&
+      !text.startsWith('/') &&
+      ![
+        newButton,
+        todayButton,
+        closetButton,
+        suitcaseButton,
+        'היום',
+        'מזוודה',
+        'בגדים שאהבתי',
+        'אבחון צבעים וסטייל',
+      ].includes(text) &&
+      (await acceptOccasion(env, text, u.update))
+    )
+      return json({ ok: true });
     await clearPhotoRequest(env);
     if (text === 'אבחון צבעים וסטייל' || text === '/start wardrobely_style') {
       if (!(await showStyle(env))) await requestPhoto(env, 'style', u.update);

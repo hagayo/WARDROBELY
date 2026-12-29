@@ -19,13 +19,25 @@ export const imageTestModules = [
       },
       input(stream){
         const transforms=[];
-        let drawing;
+        const drawings=[];
         return {
           stream,transforms,
-          draw(layer,position){drawing={layer,position};return this},
+          draw(layer,position){drawings.push({layer,position});return this},
           transform(options){transforms.push(options);return this},
           async output(options){
-            if (drawing) {
+            if (drawings.length===2) {
+              const data=new FormData();
+              data.set('canvas',await new Response(stream).blob(),'canvas.png');
+              for(const [i,{layer,position}] of drawings.entries()){
+                data.set('image'+i,await new Response(layer.stream).blob(),'panel.jpg');
+                data.set('layer'+i,JSON.stringify({position,transforms:layer.transforms}));
+              }
+              data.set('params',JSON.stringify({transforms,options}));
+              const response=await fetch('https://cutout.test/compare',{method:'POST',body:data});
+              return {response:()=>response};
+            }
+            if (drawings.length===1) {
+              const [drawing]=drawings;
               const {layer,position}=drawing;
               const data=new FormData();
               data.set('base',await new Response(stream).blob(),'source.jpg');
