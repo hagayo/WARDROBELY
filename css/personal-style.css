@@ -1,95 +1,87 @@
-:root {
-  color: #29466e;
-  background: #fff6f9;
+#style {
+  max-width: 980px;
+  margin: clamp(22px, 4vw, 54px) auto;
   font:
     17px/1.55 Rubik,
     Arial,
     sans-serif;
 }
-body {
-  max-width: 1100px;
-  margin: auto;
-  padding: 1rem clamp(16px, 4vw, 52px) 3rem;
+#styleNotice {
+  text-align: center;
 }
-header {
-  text-align: left;
-  border-bottom: 1px solid #29466e30;
-  padding-block: 0.6rem;
-}
-a {
-  color: inherit;
-  font-weight: 700;
-  letter-spacing: 0.1em;
+#styleAccess {
+  display: block;
+  border-radius: 10px;
+  width: fit-content;
+  margin: 1rem auto;
+  padding: 10px 24px;
+  color: white;
+  background: var(--pine);
   text-decoration: none;
+  cursor: pointer;
 }
-h1 {
-  font-size: clamp(1.6rem, 4vw, 2.35rem);
-  margin: 1rem 0 0.4rem;
+#styleAccess:hover {
+  background: #225948;
 }
-p {
+#style article p {
+  text-align: start;
   margin: 0;
 }
-#summary {
-  max-width: 78ch;
+#style figure {
+  margin: 1.25rem 0;
 }
-figure {
-  margin: 1.35rem 0;
-}
-img {
-  display: block;
-  width: 100%;
+#style img {
+  aspect-ratio: 3/1;
   border-radius: 12px;
 }
-h2 {
-  font-size: 1.32rem;
-  margin: 1.6rem 0 0.2rem;
-}
-ol,
-ul {
+#style ol,
+#style ul {
   list-style: none;
-  padding: 0;
   margin: 0;
+  padding: 0;
 }
-li {
+#style li {
   display: grid;
   column-gap: 1rem;
   align-items: center;
   padding: 0.9rem 0;
-  border-top: 1px solid #29466e26;
   overflow-wrap: anywhere;
 }
-ol li {
-  grid-template-columns: 3.4rem minmax(9rem, 22%) 1fr;
+#style li + li {
+  border-top: 1px solid var(--line);
 }
-ul li {
+#colors li {
+  grid-template-columns: 3.6rem minmax(9rem, 22%) 1fr;
+}
+#styles li {
   grid-template-columns: minmax(10rem, 28%) 1fr;
 }
-i {
+#colors i {
   height: 100%;
   min-height: 3.4rem;
   border-radius: 0.6rem;
   box-shadow: inset 0 0 0 1px #0001;
 }
-code {
+#colors code {
   display: block;
   font-size: 0.85rem;
   font-weight: normal;
 }
 @media (max-width: 680px) {
-  ol li {
+  #colors li {
     grid-template-columns: 2.5rem 1fr;
     gap: 0.4rem 0.75rem;
   }
-  ol p {
+  #colors p {
     grid-column: 2;
   }
-  i {
+  #colors i {
     grid-row: span 2;
   }
-  ul li {
+  #styles li {
     display: block;
   }
-  code {
+  #colors code {
     display: inline;
     margin-inline: 0.5rem;
   }

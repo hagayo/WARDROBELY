@@ -2,6 +2,14 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
+## 6.5.1 - Style report and diagnostics
+
+Publish the site changes before switching the Worker to the rebuilt bundle. Verify the version in `/health` is `wardrobely-6.5.1`. No storage migration, menu, secret or binding change is needed.
+
+1. Open **המלצות סטייל** without a ticket. The site must not request or reveal private data. **פתיחה דרך טלגרם** opens the existing owner flow. If there is no report, a new analysis still needs explicit paid confirmation.
+2. With a saved report, open the private link. Check the summary, five shades, styles and optional image. Old `style.html` links redirect into the same tab. After ten minutes the page clears private content. Reopen via Telegram without spending a slot.
+3. Run `npm test` in `worker` for simulated Hebrew punctuation, formatting, field errors and provider failures. The bot identifies the affected stage and field when known. Logs contain only a stage, fixed error code and optional HTTP status. An unsuccessful analysis leaves the saved report untouched. A failed comparison still saves a valid analysis. No automatic paid retries.
+
 ## 6.5 - Personal style
 
 Keep the current bucket, Images binding, secrets, private Make bridge and six-button menu. The static site adds `style.html`. No owner data is built into the page. Before an approved deployment back up the current Worker source and settings. Confirm Pages serves the report shell, deploy the rebuilt `dist/worker.js` and check `/health` for `wardrobely-6.5`, ready status, 100 monthly slots and the existing bindings. Health does not exercise the model.

@@ -44,7 +44,7 @@ const sampleStyle = {
   ),
   styles: [{ name: 'סגנון דוגמה', reason: 'נימוק פרטי לסגנון' }],
 };
-let analysis = sampleStyle,
+let styleResponse, analysis = sampleStyle,
   comparison = panorama;
 let reviewMode='skip';
 let messageId = 1000,
@@ -140,6 +140,7 @@ const worker = new Miniflare({
       const data = await request.json();
       if (pathname === '/v1/responses') {
         plans.push(data);
+        if (data.text.format.name === 'personal_style' && styleResponse) return styleResponse();
         if (data.text.format.name === 'personal_style')
           return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(analysis)}]}]});
         if(data.text.format.name==='purchase_review'){
@@ -1201,8 +1202,8 @@ try {
       x.text?.startsWith('אבחון הצבעים והסטייל שלי'),
     );
     const url = new URL(report.reply_markup.inline_keyboard[0][0].url);
-    assert.equal(url.pathname, '/WARDROBELY/style.html');
-    assert.equal(url.search, '');
+    assert.equal(url.pathname, '/WARDROBELY/');
+    assert.equal(url.search, '?view=style');
     return new URLSearchParams(url.hash.slice(1)).get('style');
   };
   await test('style: owner consent, expiry and mode isolation before download', async () => {
@@ -1342,15 +1343,128 @@ try {
     assert.match(sent.at(-1).text, /ברורה יותר/);
     assert.equal(plans.at(-1).input[0].content.length, 1);
     assert.ok(!JSON.stringify(plans.at(-1)).includes('דוגמה'));
-    for (const hex of ['#FFFFFF', '#101011', 'red']) {
+    for (const [hex, expected] of [['#FFFFFF', /לבן/], ['#101011', /כפול/], ['red', /קוד הצבע/]]) {
       analysis = structuredClone(sampleStyle);
       analysis.colors[1].hex = hex;
       await cb((await styleStart())[0]);
-      assert.match(sent.at(-1).text, /לא התקבל/);
+      assert.match(sent.at(-1).text, expected);
     }
     assert.equal(edits.length, num);
     assert.deepEqual(await read(styleKey), previous);
     analysis = sampleStyle;
+  });
+  await test('style: valid Hebrew with punctuation, wrapping, RTL marks and longer explanations is saved and reopened without new calls', async () => {
+    const input = structuredClone(sampleStyle);
+    input.summary = '  גוון\u200f  חום/דבש\n  ליד הפנים  ';
+    input.colors[1].name = 'כחול/ירוק';
+    input.colors[1].reason = 'מתאים '.repeat(37).trim();
+    input.colors[1].hex = '  #121213 ';
+    analysis = input;
+    const p = plans.length,
+      e = edits.length;
+    await cb((await styleStart())[0]);
+    const saved = await read(styleKey);
+    assert.equal(saved.summary, 'גוון חום/דבש ליד הפנים');
+    assert.equal(saved.colors[1].reason, input.colors[1].reason);
+    assert.equal(saved.colors[1].name, 'כחול/ירוק');
+    assert.equal(saved.colors[1].hex, '#121213');
+    const ledger = await read(paidKey);
+    await update('/start wardrobely_style');
+    const restored = await privateGet('api/style', linkToken());
+    assert.equal((await restored.json()).summary, saved.summary);
+    assert.equal(plans.length, p + 1);
+    assert.equal(edits.length, e + 1);
+    assert.deepEqual(await read(paidKey), ledger);
+    analysis = sampleStyle;
+  });
+  await test('style: stage-specific errors with no raw provider text, no retries and no loss of the last successful report', async () => {
+    const previous = await read(styleKey),
+      e = edits.length;
+    const privateText = 'PRIVATE_TEST_MARKER';
+    const cases = [
+      [
+        () =>
+          Response.json(
+            { error: { message: privateText, code: 'invalid_json_schema' } },
+            { status: 400 },
+          ),
+        /מבנה התשובה.*400/,
+      ],
+      [
+        () =>
+          Response.json(
+            { error: { message: privateText, code: 'insufficient_quota' } },
+            { status: 429 },
+          ),
+        /מכסת החשבון.*429/,
+      ],
+      [
+        () =>
+          Response.json(
+            { error: { message: privateText, code: privateText } },
+            { status: 401 },
+          ),
+        /הזדהות.*401/,
+      ],
+      [() => new Response(privateText, { status: 503 }), /תקלה בשירות.*503/],
+      [() => new Response(privateText), /ניתנת לקריאה/],
+      [() => Response.json({ status: 'incomplete' }), /חלקית/],
+      [() => Response.json({ output: [] }), /לא החזיר טקסט/],
+      [
+        () =>
+          Response.json({
+            output: [
+              {
+                type: 'message',
+                content: [{ type: 'refusal', refusal: privateText }],
+              },
+            ],
+          }),
+        /סירב/,
+      ],
+      [
+        () =>
+          Response.json({
+            output: [
+              {
+                type: 'message',
+                content: [{ type: 'output_text', text: privateText }],
+              },
+            ],
+          }),
+        /מבנה הנתונים/,
+      ],
+    ];
+    for (const [failure, reason] of cases) {
+      const p = plans.length;
+      styleResponse = failure;
+      const [confirm] = await styleStart();
+      await cb(confirm);
+      const text = sent.at(-1).text;
+      assert.match(text, reason);
+      assert.match(text, /לא הופעלה הדמיה/);
+      assert.ok(!text.includes(privateText));
+      await cb(confirm);
+      assert.equal(plans.length, p + 1);
+    }
+    styleResponse = null;
+    for (const [reason, expected] of [
+      ['לחץ https://example.com/' + privateText, /קישור/],
+      ['כתובת www.example.com', /קישור/],
+      ['טקסט <script>', /תו אסור/],
+      ['צבע '.repeat(90), /מגבלה/],
+      [privateText, /בעברית/],
+    ]) {
+      analysis = structuredClone(sampleStyle);
+      analysis.colors[3].reason = reason;
+      await cb((await styleStart())[0]);
+      assert.match(sent.at(-1).text, expected);
+      assert.match(sent.at(-1).text, /גוון 4/);
+      assert.ok(!sent.at(-1).text.includes(privateText));
+    }
+    analysis = sampleStyle;
+    assert.deepEqual(await read(styleKey), previous);
+    assert.equal(edits.length, e);
   });
   await test('style: invalid panorama keeps text, removes old photo and revokes previous view', async () => {
     const before = await read(styleKey),
