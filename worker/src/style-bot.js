@@ -1,3 +1,4 @@
+import { styleFailure } from './style-errors.js';
 import { changeRecords, localDate } from './core.js';
 import {
   button,
@@ -54,7 +55,7 @@ async function present(env, report, note = '') {
     rows.push([
       {
         text: 'לצפייה פרטית באתר למשך 10 דקות',
-        url: site + 'style.html#style=' + encodeURIComponent(grant),
+        url: site + '?view=style#style=' + encodeURIComponent(grant),
       },
     ]);
   }
@@ -121,9 +122,11 @@ export async function styleAction(env, u, id, op, ack) {
   let report;
   try {
     report = await analyzePortrait(env, portrait);
-  } catch {
+  } catch (error) {
     return status(
-      'לא התקבל אבחון תקין. לא הופעלה הדמיה ולא יתבצע ניסיון חוזר אוטומטי.',
+      'האבחון לא הושלם. ' +
+        styleFailure('analysis', error) +
+        '\nלא הופעלה הדמיה. אבחון קודם, אם קיים, לא השתנה ולא יתבצע ניסיון חוזר אוטומטי.',
     );
   }
   if (!report.usable)
@@ -134,8 +137,11 @@ export async function styleAction(env, u, id, op, ack) {
     if ((await reserve('comparison')) === 'ok')
       photo = await renderComparison(env, portrait, report.colors);
     else note = 'לא נותרה מכסה להדמיה. נשמר האבחון המילולי.';
-  } catch {
-    note = 'נשמר האבחון המילולי. ההדמיה לא התקבלה ולא תופעל שוב אוטומטית.';
+  } catch (error) {
+    note =
+      'נשמר האבחון המילולי. ההדמיה לא התקבלה. ' +
+      styleFailure('comparison', error) +
+      ' לא יתבצע ניסיון חוזר אוטומטי.';
   }
   try {
     await saveStyle(bucket, previous, id, report, photo);

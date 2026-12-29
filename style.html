@@ -2,28 +2,18 @@
 <html lang="he" dir="rtl">
   <head>
     <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
     <meta name="referrer" content="no-referrer" />
     <meta name="robots" content="noindex,nofollow" />
-    <title>אבחון צבעים וסטייל | WARDROBELY</title>
-    <link rel="stylesheet" href="css/personal-style.css?v=6.5" />
-    <script defer src="js/personal-style.js?v=6.5"></script>
+    <title>המלצות סטייל | WARDROBELY</title>
+    <script>
+      // Keep existing private Telegram links working without sending the grant to Pages.
+      location.replace(
+        './?view=style' +
+          (location.hash.startsWith('#style=') ? location.hash : ''),
+      );
+    </script>
   </head>
   <body>
-    <header><a href="./">WARDROBELY</a></header>
-    <main>
-      <h1>אבחון הצבעים והסטייל שלי</h1>
-      <p id="notice" role="status">טוען את האבחון…</p>
-      <article hidden>
-        <p id="summary"></p>
-        <figure hidden>
-          <img alt="חמשת הגוונים משמאל לימין ולבן להשוואה" />
-        </figure>
-        <h2>הגוונים שלי</h2>
-        <ol id="colors"></ol>
-        <h2>סגנונות לבוש</h2>
-        <ul id="styles"></ul>
-      </article>
-    </main>
+    <a href="./?view=style">המלצות סטייל</a>
   </body>
 </html>

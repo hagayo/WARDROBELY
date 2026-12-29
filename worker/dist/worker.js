@@ -524,19 +524,50 @@ function asDataUrl(bytes) {
 }
 var media = "https://wardrobely-worker.hagayo.workers.dev/";
 var bodyPhoto = media + "profile/full-body.jpg";
+var ModelRequestError = class extends Error {
+  constructor(code, httpStatus) {
+    super("Generation unavailable");
+    this.code = code;
+    this.httpStatus = httpStatus;
+  }
+};
 async function openai(env, path, body, ms) {
-  const response = await fetch("https://api.openai.com/v1/" + path, {
-    method: "POST",
-    redirect: "manual",
-    signal: AbortSignal.timeout(ms),
-    headers: {
-      Authorization: "Bearer " + env.OPENAI_API_KEY,
-      "Content-Type": "application/json"
-    },
-    body: JSON.stringify({ ...body, store: false })
-  });
-  if (!response.ok) throw Error("Generation unavailable");
-  return response.json();
+  const signal = AbortSignal.timeout(ms);
+  try {
+    const response = await fetch("https://api.openai.com/v1/" + path, {
+      method: "POST",
+      redirect: "manual",
+      signal,
+      headers: {
+        Authorization: "Bearer " + env.OPENAI_API_KEY,
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify({ ...body, store: false })
+    });
+    if (!response.ok) {
+      const error = await response.json().catch(() => null);
+      const code = error?.error?.code;
+      const known = [
+        "insufficient_quota",
+        "rate_limit_exceeded",
+        "invalid_image",
+        "invalid_json_schema",
+        "model_not_found"
+      ];
+      throw new ModelRequestError(
+        known.includes(code) ? code : "http",
+        response.status
+      );
+    }
+    return await response.json();
+  } catch (error) {
+    if (error instanceof ModelRequestError) throw error;
+    if (signal.aborted || error?.name === "TimeoutError" || error?.name === "AbortError")
+      throw new ModelRequestError("timeout");
+    throw new ModelRequestError(
+      error instanceof SyntaxError ? "response_json" : "network"
+    );
+  }
 }
 async function style(env, items, request, history, reference) {
   const ids = {
@@ -1745,6 +1776,54 @@ async function checkPurchase(env, id, file, finish) {
   }
 }
 
+// src/style-errors.js
+var StyleError = class extends Error {
+  constructor(code, message2) {
+    super(message2);
+    this.code = code;
+  }
+};
+function styleFailure(stage, error) {
+  let code = "unexpected", message2 = "אירעה תקלה פנימית בעיבוד התוצאה.";
+  if (error instanceof StyleError) {
+    code = error.code;
+    message2 = error.message;
+  } else if (error instanceof ModelRequestError) {
+    const status = error.httpStatus;
+    code = error.code;
+    if (code === "timeout") message2 = "זמן ההמתנה לתשובת השירות הסתיים.";
+    else if (code === "network") message2 = "החיבור לשירות הבינה נכשל.";
+    else if (code === "response_json")
+      message2 = "השירות החזיר תשובה שאינה ניתנת לקריאה.";
+    else {
+      const reasons = {
+        insufficient_quota: "מכסת החשבון אצל ספק הבינה מוצתה.",
+        invalid_json_schema: "השירות דחה את הגדרת מבנה התשובה.",
+        invalid_image: "השירות לא הצליח לקרוא את התמונה.",
+        model_not_found: "המודל המבוקש אינו זמין בחשבון.",
+        rate_limit_exceeded: "השירות הגביל את קצב הבקשות."
+      };
+      const fallback = {
+        400: "השירות דחה את הבקשה.",
+        401: "הזדהות מול שירות הבינה נכשלה.",
+        403: "אין לחשבון הרשאה לבקשה זו.",
+        413: "התמונה גדולה מדי עבור השירות.",
+        429: "השירות הגביל את הבקשה. יש לבדוק את הקצב ואת מכסת החשבון."
+      };
+      message2 = (reasons[code] || fallback[status] || (status >= 500 ? "אירעה תקלה בשירות הבינה." : "שירות הבינה דחה את הבקשה.")) + " (" + status + ")";
+    }
+  }
+  console.warn(
+    "personal-style",
+    JSON.stringify({
+      stage,
+      code,
+      status: error instanceof ModelRequestError ? error.httpStatus : void 0
+    })
+  );
+  return message2;
+}
+
 // src/style-models.js
 var string2 = { type: "string" };
 var record = (properties) => ({
@@ -1767,13 +1846,76 @@ var schema = record({
   },
   styles: { type: "array", maxItems: 3, items: record(description) }
 });
-function hebrew(value, max) {
-  requireValid(typeof value === "string" && value.length <= max);
-  value = value.replace(/[\r\n\t ]+/g, " ").trim();
-  requireValid(
-    /[א-ת]/u.test(value) && !/[\p{Cc}\p{Cf}<>@/]|www\.|https?:/iu.test(value)
-  );
-  return value;
+function hebrew(value, max, field) {
+  if (typeof value !== "string")
+    throw new StyleError("missing_text", "חסר טקסט בשדה " + field + ".");
+  const text = value.normalize("NFC").replace(/\p{Cf}/gu, "").replace(/\s+/gu, " ").trim();
+  if (!/[א-ת]/u.test(text))
+    throw new StyleError(
+      "language",
+      "לא התקבל טקסט בעברית בשדה " + field + "."
+    );
+  if (/[\p{Cc}<>@]|www\.|https?:|:\/\/|\/\/|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/iu.test(
+    text
+  ))
+    throw new StyleError(
+      "unsafe_text",
+      "נמצא קישור או תו אסור בשדה " + field + "."
+    );
+  if (text.length > max)
+    throw new StyleError(
+      "length",
+      "הטקסט בשדה " + field + " חורג מהמגבלה של " + max + " תווים."
+    );
+  return text;
+}
+function parseStyle(result) {
+  if (result?.status === "incomplete")
+    throw new StyleError("incomplete", "שירות הבינה החזיר תשובה חלקית.");
+  if (result?.status === "failed" || result?.error)
+    throw new StyleError("failed", "שירות הבינה דיווח על כשל ביצירת האבחון.");
+  const content = Array.isArray(result?.output) ? result.output.filter((x) => x?.type === "message" && Array.isArray(x.content)).flatMap((x) => x.content) : [];
+  if (content.some((x) => x?.type === "refusal"))
+    throw new StyleError("refusal", "המודל סירב לנתח את התמונה.");
+  const text = content.find((x) => x?.type === "output_text")?.text;
+  if (typeof text !== "string" || !text.trim())
+    throw new StyleError("empty", "השירות לא החזיר טקסט לאבחון.");
+  let data;
+  try {
+    data = JSON.parse(text);
+  } catch {
+    throw new StyleError("json", "מבנה הנתונים של האבחון פגום.");
+  }
+  if (typeof data?.usable !== "boolean")
+    throw new StyleError("usable", "חסרה תשובה לגבי התאמת התמונה לאבחון.");
+  const summary = hebrew(data.summary, 620, "סיכום האבחון");
+  if (!data.usable) return { usable: false, summary };
+  if (!Array.isArray(data.colors) || data.colors.length !== 5)
+    throw new StyleError("colors_count", "לא התקבלו חמישה גוונים.");
+  if (!Array.isArray(data.styles) || data.styles.length < 1 || data.styles.length > 3)
+    throw new StyleError("styles_count", "נדרש סגנון לבוש אחד עד שלושה.");
+  const describe = (x, field) => ({
+    name: hebrew(x?.name, 56, "שם " + field),
+    reason: hebrew(x?.reason, 300, "הסבר עבור " + field)
+  });
+  const seen = /* @__PURE__ */ new Set();
+  const colors = data.colors.map((x, i) => {
+    const field = "גוון " + (i + 1);
+    const hex = typeof x?.hex === "string" ? x.hex.trim().toUpperCase() : "";
+    if (!/^#[0-9A-F]{6}$/.test(hex))
+      throw new StyleError("hex", "קוד הצבע של " + field + " אינו תקין.");
+    if (hex === "#FFFFFF")
+      throw new StyleError(
+        "white",
+        "התקבל לבן במקום " + field + ". לבן שמור להשוואה."
+      );
+    if (seen.has(hex))
+      throw new StyleError("duplicate", "התקבל צבע כפול במקום " + field + ".");
+    seen.add(hex);
+    return { ...describe(x, field), hex };
+  });
+  const styles = data.styles.map((x, i) => describe(x, "סגנון " + (i + 1)));
+  return { usable: true, summary, colors, styles };
 }
 async function analyzePortrait(env, portrait) {
   const result = await openai(
@@ -1805,28 +1947,7 @@ async function analyzePortrait(env, portrait) {
     },
     45e3
   );
-  const message2 = result.output.find((x) => x.type === "message");
-  const data = JSON.parse(
-    message2.content.find((x) => x.type === "output_text").text
-  );
-  const summary = hebrew(data.summary, 450);
-  if (data.usable === false) return { usable: false, summary };
-  requireValid(
-    data.usable === true && Array.isArray(data.colors) && data.colors.length === 5 && Array.isArray(data.styles) && data.styles.length >= 1 && data.styles.length <= 3
-  );
-  const describe = (x) => ({
-    name: hebrew(x.name, 48),
-    reason: hebrew(x.reason, 210)
-  });
-  const seen = /* @__PURE__ */ new Set(["#FFFFFF"]);
-  const colors = data.colors.map((x) => {
-    requireValid(typeof x.hex === "string" && /^#[0-9a-f]{6}$/i.test(x.hex));
-    const hex = x.hex.toUpperCase();
-    requireValid(!seen.has(hex));
-    seen.add(hex);
-    return { ...describe(x), hex };
-  });
-  return { usable: true, summary, colors, styles: data.styles.map(describe) };
+  return parseStyle(result);
 }
 async function renderComparison(env, portrait, colors) {
   const result = await openai(
@@ -1844,7 +1965,14 @@ async function renderComparison(env, portrait, colors) {
     },
     18e4
   );
-  return garmentFile(imageBytes(result), { width: 2304, height: 768 });
+  try {
+    return garmentFile(imageBytes(result), { width: 2304, height: 768 });
+  } catch {
+    throw new StyleError(
+      "panorama",
+      "התמונה חסרה או שאינה תמונת השוואה תקינה בגודל 2304×768."
+    );
+  }
 }
 
 // src/style-bot.js
@@ -1886,7 +2014,7 @@ async function present(env, report, note = "") {
     rows.push([
       {
         text: "לצפייה פרטית באתר למשך 10 דקות",
-        url: site + "style.html#style=" + encodeURIComponent(grant)
+        url: site + "?view=style#style=" + encodeURIComponent(grant)
       }
     ]);
   }
@@ -1946,9 +2074,9 @@ async function styleAction(env, u, id, op, ack) {
   let report;
   try {
     report = await analyzePortrait(env, portrait);
-  } catch {
+  } catch (error) {
     return status(
-      "לא התקבל אבחון תקין. לא הופעלה הדמיה ולא יתבצע ניסיון חוזר אוטומטי."
+      "האבחון לא הושלם. " + styleFailure("analysis", error) + "\nלא הופעלה הדמיה. אבחון קודם, אם קיים, לא השתנה ולא יתבצע ניסיון חוזר אוטומטי."
     );
   }
   if (!report.usable)
@@ -1958,8 +2086,8 @@ async function styleAction(env, u, id, op, ack) {
     if (await reserve("comparison") === "ok")
       photo = await renderComparison(env, portrait, report.colors);
     else note = "לא נותרה מכסה להדמיה. נשמר האבחון המילולי.";
-  } catch {
-    note = "נשמר האבחון המילולי. ההדמיה לא התקבלה ולא תופעל שוב אוטומטית.";
+  } catch (error) {
+    note = "נשמר האבחון המילולי. ההדמיה לא התקבלה. " + styleFailure("comparison", error) + " לא יתבצע ניסיון חוזר אוטומטי.";
   }
   try {
     await saveStyle(bucket, previous, id, report, photo);
@@ -2841,7 +2969,7 @@ async function readPublic(bucket, key2, env) {
     return json(
       {
         status: ready ? "ready" : "missing",
-        version: "wardrobely-6.5",
+        version: "wardrobely-6.5.1",
         backgroundRemovalConfigured: typeof env.WARDROBE_IMAGES?.input === "function",
         itemGrants: "item-v1",
         monthlyRequestLimit,

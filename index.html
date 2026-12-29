@@ -4,10 +4,12 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1" />
     <title>WARDROBELY</title>
-    <link rel="stylesheet" href="css/style.css?v=6.1" />
+    <link rel="stylesheet" href="css/style.css?v=6.5.1" />
     <link rel="stylesheet" href="css/liked.css?v=6.2" />
+    <link rel="stylesheet" href="css/personal-style.css?v=6.5.1" />
+    <script defer src="js/personal-style.js?v=6.5.1"></script>
     <script defer src="js/liked.js?v=6.3"></script>
-    <script defer src="js/app.js?v=6.3.1"></script>
+    <script defer src="js/app.js?v=6.5.1"></script>
     <script defer src="js/upload.js?v=6.2"></script>
     <script type="module" src="js/suitcase.mjs?v=6.1"></script>
   </head>
@@ -37,6 +39,9 @@
         <button type="button" aria-controls="liked" data-page="liked">
           בגדים שאהבתי
         </button>
+        <button type="button" aria-controls="style" data-page="style">
+          המלצות סטייל
+        </button>
       </nav>
     </header>
     <main>
@@ -65,6 +70,22 @@
       <div id="items" hidden></div>
       <div id="inspirations" hidden></div>
       <div id="liked" hidden></div>
+      <div id="style" hidden>
+        <p id="styleNotice" role="status">טוען את האבחון…</p>
+        <a id="styleAccess" href="https://t.me/wardrobely_bot?start=wardrobely_style"
+           target="_blank" rel="noopener noreferrer" hidden>פתיחה דרך טלגרם</a>
+        <article hidden>
+          <h2>האבחון שלי</h2>
+          <p id="summary"></p>
+          <figure hidden>
+            <img alt="חמשת הגוונים משמאל לימין ולבן להשוואה" />
+          </figure>
+          <h2>הגוונים שלי</h2>
+          <ol id="colors"></ol>
+          <h2>סגנונות לבוש</h2>
+          <ul id="styles"></ul>
+        </article>
+      </div>
       <div id="suitcase" hidden>
         <div class="trip-editor">
           <form id="tripForm">
