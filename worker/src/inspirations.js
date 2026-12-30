@@ -13,15 +13,11 @@ import { sendImage, downloadGarment } from './telegram.js';
 import { monthlyRequestLimit, claimPaid } from './quota.js';
 import {
   media,
-  openai,
-  asDataUrl,
   style,
   renderOutfit,
   verifyItems,
   availableItems,
 } from './models.js';
-
-import { checkInspiration } from './prompts/inspirations.js';
 
 const libraryLimit = 30;
 const libraryIndex = (kind) => 'inspirations/' + kind + '/index.json';
@@ -80,33 +76,6 @@ async function exactVersion(env, id, reference) {
   }
 }
 
-async function matchesInspiration(env, reference, photo, pieces) {
-  const image = (image_url, detail = 'high') => ({ type: 'input_image', image_url, detail });
-  const response = await openai(env, 'responses', {
-    model: 'gpt-5.4-mini',
-    instructions: checkInspiration,
-    input: [{ role: 'user', content: [
-      image(reference),
-      image(asDataUrl(new Uint8Array(await photo.arrayBuffer()))),
-      ...pieces.map(x => image(media + x.image, 'low')),
-    ] }],
-    text: { format: {
-      name: 'inspiration_check', type: 'json_schema', strict: true,
-      schema: {
-        type: 'object', additionalProperties: false,
-        properties: { focalMatch: { type: 'boolean' }, piecesMatch: { type: 'boolean' } },
-        required: ['focalMatch', 'piecesMatch'],
-      },
-    } },
-  }, 30000);
-  if (response.status && response.status !== 'completed') return false;
-  const answer = response.output.find(x => x.type === 'message')
-    ?.content.find(x => x.type === 'output_text');
-  if (!answer) return false;
-  const result = JSON.parse(answer.text);
-  return result.focalMatch === true && result.piecesMatch === true;
-}
-
 async function similarVersion(env, id, reference, date) {
   const bucket = env.WARDROBE_BUCKET;
   const catalog = await readState(bucket, catalogKey);
@@ -119,10 +88,8 @@ async function similarVersion(env, id, reference, date) {
   const plan = await style(env, items, 'התאמה לתמונת השראה', {}, reference);
   if (!plan) return 'לא נמצאה התאמה מספקת בארון';
   const [look] = plan;
-  const photo = await renderOutfit(env, look);
-  if (!(await matchesInspiration(env, reference, photo, look.pieces)))
-    return 'ההדמיה לא תאמה מספיק להשראה ולפריטי הארון ולכן לא נשמרה.';
   await verifyItems(bucket, catalog, plan);
+  const photo = await renderOutfit(env, look);
   const batch = await allocateBatch(bucket, date, id);
   const form = new FormData();
   form.set('image', photo);

@@ -47,7 +47,6 @@ const sampleStyle = {
 let styleResponse, analysis = sampleStyle,
   comparison = panorama;
 let inspirationMode='plain';
-const inspirationChecks=[];
 let reviewMode='skip';
 const modelRequests=[];
 let messageId = 1000,
@@ -143,11 +142,6 @@ const worker = new Miniflare({
       const data = await request.json();
       modelRequests.push(pathname);
       if (pathname === '/v1/responses') {
-        if(data.text.format.name==='inspiration_check'){
-          inspirationChecks.push(data);
-          const result={focalMatch:inspirationMode!=='polo',piecesMatch:inspirationMode!=='swapped'};
-          return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(result)}]}]});
-        }
         plans.push(data);
         if (data.text.format.name === 'personal_style' && styleResponse) return styleResponse();
         if (data.text.format.name === 'personal_style')
@@ -523,6 +517,7 @@ try {
     const before = Object.keys(
       await read('internal/telegram-paid.json'),
     ).length;
+    const requestsBefore = modelRequests.length;
     const options = await inspirationMenu();
     const button = options[2].callback_data;
     const pending = await read('internal/telegram-uploads.json');
@@ -532,6 +527,8 @@ try {
     assert.equal(edits.length, n + 2);
     assert.equal(plans.length, p + 1);
     assert.equal(photos().length, d + 2);
+    assert.deepEqual(modelRequests.slice(requestsBefore).sort(),
+      ['/v1/images/edits','/v1/images/edits','/v1/responses']);
     assert.equal(
       Object.keys(await read('internal/telegram-paid.json')).length,
       before + 1,
@@ -604,31 +601,33 @@ try {
     assert.equal((await publicRows(tryons)).length, rooms.length + 1);
     assert.match(sent.at(-1).text, /לא נמצאה/);
   });
-  await test('inspiration: preserve a black jacket, block polo substitutions and unavailable coats',async()=>{
+  await test('inspiration: deliver the selected jacket render directly and check availability before generation',async()=>{
     const catalog=await read('wardrobe/catalog.json');
     const coat={id:'coat-003',category:'coats',image:'wardrobe/coats/coat-003.jpg',
       description:'black nylon nike windbreaker yellow swoosh',available:true};
     try {
       await put('wardrobe/catalog.json',{...catalog,items:[...items,coat]});
       inspirationMode='jacket';
+      const start=modelRequests.length, sentBefore=photos().length;
       await cb((await inspirationMenu())[1].callback_data);
       const selected=edits.at(-1).images.map(x=>x.image_url).slice(1);
       assert.ok(selected[0].endsWith(coat.image));
       assert.ok(selected.some(url=>url.endsWith('shirt-1.jpg')));
-      const checked=inspirationChecks.at(-1).input[0].content.map(x=>x.image_url);
-      assert.ok(checked[0].endsWith((await publicRows(inspirations))[0].image));
-      assert.equal(checked[1],'data:image/jpeg;base64,'+jpg(edits.length).toString('base64'));
-      assert.deepEqual(checked.slice(2),selected);
+      assert.deepEqual(modelRequests.slice(start),['/v1/responses','/v1/images/edits']);
+      assert.equal(photos().length,sentBefore+1);
+      assert.deepEqual(photos().at(-1).bytes,jpg(edits.length));
       const before=await publicRows('archive/index.json'), n=edits.length, delivered=photos().length;
       assert.equal(before[0].inspirationId,(await publicRows(inspirations))[0].inspirationId);
-      for (const mode of ['polo','swapped','omitted','unavailable']){
+      const stored=await bucket.get('archive/'+before[0].batch+'/outfit-1.jpg');
+      assert.deepEqual(Buffer.from(await stored.arrayBuffer()),jpg(n));
+      for (const mode of ['omitted','unavailable']){
         inspirationMode=mode;
         if(mode==='unavailable')await put('wardrobe/catalog.json',{...catalog,items:[...items,{...coat,available:false}]});
         await cb((await inspirationMenu())[1].callback_data);
         assert.deepEqual(await publicRows('archive/index.json'),before);
         assert.equal(photos().length,delivered);
       }
-      assert.equal(edits.length,n+2);
+      assert.equal(edits.length,n);
     } finally {
       inspirationMode='plain';
       await put('wardrobe/catalog.json',catalog);
