@@ -31,7 +31,7 @@ import {
   renderPortrait,
 } from './models.js';
 import { claimPaid } from './quota.js';
-import { purchaseAdvice, purchaseFitting, purchaseVerification, faceColorCheck } from './prompts/purchase.js';
+import { purchaseAdvice, purchaseFitting } from './prompts/purchase.js';
 
 const decisionNames = {
   buy: 'כדאי לקנות',
@@ -151,6 +151,11 @@ const fields = {
   category: { type: 'string', enum: [...garmentKinds, 'unclear'] },
   garment: string,
   similarId: string,
+  decision: { type: 'string', enum: Object.keys(decisionNames) },
+  reason: string,
+  combination: string,
+  similarName: string,
+  alternativeShade: string,
   items: { type: 'array', items: string },
 };
 async function analyze(env, source, items, preferences) {
@@ -228,7 +233,7 @@ async function analyze(env, source, items, preferences) {
     if (category === 'shirts' && used.has('sweaters')) continue;
     requireValid(used.has(category) || !items.some(x => x.category === category));
   }
-  return { pieces, similar, category: plan.category, garment: plan.garment, colors: hints.personalStyle?.colors };
+  return { pieces, review: purchaseReview(plan, similar) };
 }
 
 function concise(value, max) {
@@ -236,86 +241,27 @@ function concise(value, max) {
     !/[\r\n]|למדוד|תמדוד|מדדת|כדאי למדוד|אולי|ייתכן|(?:^|\s)אם\s/.test(value);
 }
 
-async function verifyPurchase(env, source, preview, plan) {
-  const { pieces, similar, garment, category } = plan;
-  const reference = (role, image_url) => [
-    { type: 'input_text', text: role },
-    { type: 'input_image', image_url, detail: 'high' },
-  ];
-  const flag = { type: 'boolean' };
-  const upper = ['shirts', 'sweaters', 'coats'].includes(category);
-  const properties = {
-    ...(upper ? {
-      faceColor: { type: 'string', enum: ['flattering', 'neutral', 'betterShade', 'uncertain'] },
-      alternativeShade: string,
-    } : {}),
-    reviewMatches: flag,
-    productFit: { type: 'string', enum: ['match', 'mismatch', 'uncertain'] },
-    complements: { type: 'string', enum: ['match', 'minor', 'mismatch', 'uncertain'] },
-    similarMatches: flag,
-    decision: { type: 'string', enum: Object.keys(decisionNames) },
-    reason: string, combination: string, similarName: string,
-  };
-  const response = await openai(env, 'responses', {
-    model: 'gpt-5.4-mini',
-    instructions: purchaseVerification + (upper ? faceColorCheck : ''),
-    input: [{ role: 'user', content: [
-      ...reference('product', source),
-      ...(preview ? reference('try-on', asDataUrl(preview.data)) : []),
-      ...reference('wearer', bodyPhoto),
-      ...pieces.flatMap(x => reference('complement', media + x.image)),
-      ...(similar ? reference('similar', media + similar.image) : []),
-      { type: 'input_text', text: JSON.stringify({ garment, category, colors: plan.colors }) },
-    ] }],
-    text: { format: {
-      type: 'json_schema', name: 'purchase_verification', strict: true,
-      schema: {
-        type: 'object', additionalProperties: false,
-        properties, required: Object.keys(properties),
-      },
-    } },
-  }, 30000);
-  const stop = (code, message) => {
-    console.warn('purchase-verification', code);
-    return { status: 'failed', message };
-  };
-  if (response.status && response.status !== 'completed')
-    return stop('incomplete', 'שירות האימות לא השלים את הבדיקה. לא נשמרה תוצאה.');
-  const content = response.output?.find(x => x.type === 'message')?.content;
-  const answer = content?.find(x => x.type === 'output_text');
-  if (!answer?.text)
-    return stop('no_answer', 'שירות האימות לא החזיר תשובה. לא נשמרה תוצאה.');
-  const check = JSON.parse(answer.text);
-  if (check.reviewMatches !== true)
-    return stop('product_identification', 'זיהוי הבגד לא תאם לתמונה המקורית. ההמלצה וההדמיה לא נשמרו.');
-  let withheld;
-  if (preview && check.productFit !== 'match') {
-    console.warn('purchase-verification', 'product_fit');
-    withheld = 'ההדמיה הוסתרה כי לא ניתן היה לאמת את הבגד שבה.';
-  } else if (preview && !['match', 'minor'].includes(check.complements)) {
-    console.warn('purchase-verification', 'complements');
-    withheld = 'ההדמיה הוסתרה כי לא ניתן היה לאמת את פריטי הארון שבה.';
+function purchaseReview(plan, similar) {
+  const { garment, category, decision, reason, combination, similarName, alternativeShade } = plan;
+  const review = { garment, category };
+  // Missing or unusable copy must not block a fitting with valid item references.
+  if (!Object.hasOwn(decisionNames, decision) || !concise(reason, 80)) return review;
+  const lines = [reason];
+  if (concise(combination, 90)) lines.push(combination);
+  if (!similar) lines.push('לא נמצא פריט דומה בארון הזמין.');
+  else if (concise(similarName, 40)) lines.push('כבר יש לך פריט דומה - ' + similarName);
+  if (['shirts', 'sweaters', 'coats'].includes(category) &&
+      concise(alternativeShade, 28) && /^[א-ת][א-ת ׳״'־-]*$/.test(alternativeShade) &&
+      !garment.includes(alternativeShade.trim())) {
+    lines.push('לגוון הפנים שלך עדיף אותו דגם בצבע ' + alternativeShade.trim() + '.');
   }
-  requireValid(Object.hasOwn(decisionNames, check.decision) &&
-    concise(check.reason, 80) && concise(check.combination, 90) &&
-    typeof check.similarMatches === 'boolean' &&
-    (!check.similarMatches || (similar && concise(check.similarName, 40))));
-  let alternative = '';
-  if (upper && check.faceColor === 'betterShade') {
-    const shade = check.alternativeShade;
-    if (concise(shade, 28) && /^[א-ת][א-ת ׳״'־-]*$/.test(shade) && !garment.includes(shade.trim())) {
-      alternative = 'לגוון הפנים שלך עדיף אותו דגם בצבע ' + shade.trim() + '.';
-    }
-  }
-  const overlap = check.similarMatches
-    ? 'כבר יש לך פריט דומה - ' + check.similarName
-    : 'לא נמצא פריט דומה בארון הזמין.';
-  const review = {
-    garment, category, verdict: decisionNames[check.decision],
-    summary: check.reason,
-    advice: [check.reason, check.combination, overlap, alternative].filter(Boolean).join('\n'),
-  };
-  return { status: 'verified', review, withheld };
+  return { ...review, verdict: decisionNames[decision], summary: reason, advice: lines.join('\n') };
+}
+
+export function purchaseCaption(entry) {
+  return entry.verdict
+    ? entry.verdict + ' · ' + entry.garment + '\n\n' + entry.advice
+    : entry.garment;
 }
 
 // A direct save only writes a sanitized original. No fitting, quota or Images binding.
@@ -362,45 +308,38 @@ export async function reviewGarment(env, id, file) {
     };
   }
   if (!plan) return { status: 'unclear' };
-  const { pieces } = plan;
-  let review, withheld;
-  let preview, failure;
+  const { pieces, review } = plan;
+  let preview;
   try {
     preview = await jpeg(
       await renderPortrait(
         env,
         [source, ...pieces.map(x => media + x.image)],
         purchaseFitting + '\n' + JSON.stringify({
-          product: plan.garment,
-          category: plan.category,
+          product: review.garment,
+          category: review.category,
           complements: pieces.map(({ category, description }) => ({ category, description })),
         }),
       ),
     );
   } catch (error) {
-    failure = styleFailure('fitting', error, 'purchase');
-  }
-  try {
-    const result = await verifyPurchase(env, source, preview, plan);
-    if (result.status === 'failed') return result;
-    ({ review, withheld } = result);
-  } catch (error) {
-    return { status: 'failed', message: 'אימות התוצאה מול התמונה נכשל. ' +
-      styleFailure('verification', error, 'purchase') };
-  }
-  // A changed closet can invalidate even a negative similarity finding.
-  requireValid((await bucket.head(catalogKey))?.etag === catalog.etag, 409);
-  if (failure || withheld) {
-    // Return advice in the owner chat only. Never publish an incomplete review.
     return {
       status: 'failed',
-      message: [
-        review.verdict + ' · ' + review.garment,
-        review.advice,
-        withheld || 'יצירת ההדמיה נכשלה. ' + failure,
-      ].join('\n\n'),
+      message: purchaseCaption(review) + '\n\nיצירת ההדמיה נכשלה. ' +
+        styleFailure('fitting', error, 'purchase'),
     };
   }
+  // Use the generated bytes directly even if the gallery write fails.
+  try {
+    const saved = await storeFitting(bucket, id, review, original, preview);
+    return { ...saved, preview };
+  } catch {
+    console.warn('Purchase storage not confirmed');
+    return { status: 'unsaved', entry: review, preview };
+  }
+}
+
+async function storeFitting(bucket, id, review, original, preview) {
   const entry = {
     id,
     createdAt: new Date().toISOString(),

@@ -2,7 +2,13 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
-## 6.6.6 - Purchase verification
+## 6.6.7 - Direct purchase try-on
+
+The purchase flow uses one Responses call for selection and advice, then one image edit with the wearer, the uploaded product and chosen closet pieces. The generated JPEG goes directly to Telegram without model review or automatic regeneration. If the gallery write fails, Telegram still gets the image without save or buy buttons. If image generation fails, the owner receives the available recommendation and a failure notice. Only an explicit heart publishes the result.
+
+Check /health for wardrobely-6.6.7 after deployment. Existing reports are unchanged.
+
+## 6.6.6 - Purchase verification (historical)
 
 The final check separately assesses the product identification, the rendered garment and the supporting wardrobe items. Minor changes to supporting details can pass. An unverified rendering is withheld without saving a partial review. When the original product and assessment are verified, Telegram can still return advice based on the source images. Incomplete provider results and identification conflicts stop the review with distinct messages. Logs contain fixed reason codes. No extra model calls or retries.
 
@@ -20,7 +26,7 @@ Deploy the Worker bundle and verify /health returns wardrobely-6.6.4. GET /api/s
 
 The existing final purchase evaluation checks shirts, sweaters and coats against the wearer and saved palette when available. Only a clear improvement warrants a specific alternative shade. Check the caption and saved advice for a flattering shirt, a less suitable jacket and trousers.
 
-## 6.6.3 - Closet-based purchase verdict
+## 6.6.3 - Closet-based purchase verdict (historical)
 
 New checks compare the product with available wardrobe photos. Only the owner, product and selected complementary items go to the fitting model. The final vision call sees the proposed outfit, selected pieces and optional closest alternative before choosing buy or skip. The caption includes a personal reason, closet pairing and similarity finding. An unclear product gets no verdict. Existing reviews are unchanged.
 

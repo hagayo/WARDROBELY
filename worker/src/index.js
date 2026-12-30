@@ -28,7 +28,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-6.6.6',
+        version: 'wardrobely-6.6.7',
         backgroundRemovalConfigured:
           typeof env.WARDROBE_IMAGES?.input === 'function',
         itemGrants: 'item-v1',
