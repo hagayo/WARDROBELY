@@ -10,9 +10,9 @@ const garmentBytes = await sharp({
 import { Miniflare, Response } from 'miniflare';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
-import {albumMarks} from './src/album-marks.js';
+import {albumMarks} from './src/services/album-marks.js';
 import {imageTestModules,simulateAlbum,simulateCutout,cutouts} from './test-images.mjs';
-import {signTicket} from './src/grants.js';
+import {signTicket} from './src/services/grants.js';
 let failCutout=false,failAlbum=false;
 import test from 'node:test';
 const admin = randomUUID(),

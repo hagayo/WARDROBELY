@@ -2,6 +2,19 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
+## 6.7.0 - Worker architecture
+
+The deployment entry remains `src/index.js`. Run `npm test` to rebuild the Dashboard bundle and run the local tests. The health endpoint now reports `wardrobely-6.7.0`. This release requires no migration, binding changes or changes to Make.
+
+- `api/` handles HTTP requests. `bot/` handles Telegram updates, keyboards and delivery. Both use the same purchase checkout. The publication adapter in `bot/publish.js` wires delivery into the shared look publisher.
+- `features/` coordinates purchase, inspiration, look, selfie, critique and personal style workflows. Pass channel-specific operations into these workflows at the adapter boundary.
+- `integrations/` contains OpenAI and Telegram clients. `services/` provides shared operations such as garment isolation, JPEG processing, grants and quota reservations.
+- `repositories/` contains catalog, review, inspiration, archive and personal style persistence. Keep conditional writes and cleanup ordering together.
+- `domain/` defines wardrobe and batch conventions. `shared/` supplies validation, HTTP responses and common utilities.
+- `config/` holds model settings, media URLs and shared limits. Model instructions remain in `prompts/`.
+
+The architecture tests use the esbuild dependency graph to detect cycles and dependencies on adapters from feature or storage code. Existing product behavior, including how failed extraction attempts and partial look generation are handled, is unchanged.
+
 ## 6.6.10 - Purchased garment photos
 
 The existing written review classifies whether a person wears the product in the original upload. A positive result makes קניתי in Telegram or the authenticated gallery run one paid garment extraction using the original upload and one monthly slot. Product-only photos and older or unanalyzed uploads still use foreground removal. No extraction runs on a heart or during the try-on. A failed extraction leaves the catalog unchanged.
