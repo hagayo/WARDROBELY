@@ -47,6 +47,7 @@ const sampleStyle = {
 let styleResponse, analysis = sampleStyle,
   comparison = panorama;
 let reviewMode='skip';
+const verifications=[];
 let messageId = 1000,
   broken = false,
   rejectExact = false,
@@ -139,6 +140,12 @@ const worker = new Miniflare({
     if (hostname === 'api.openai.com') {
       const data = await request.json();
       if (pathname === '/v1/responses') {
+        if(data.text.format.name==='purchase_verification'){
+          verifications.push(data);
+          if(reviewMode==='verifyFail')return Response.json({},{status:503});
+          const check={reviewMatches:reviewMode!=='wrongText',fittingMatches:reviewMode!=='wrongPhoto'};
+          return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(check)}]}]});
+        }
         plans.push(data);
         if (data.text.format.name === 'personal_style' && styleResponse) return styleResponse();
         if (data.text.format.name === 'personal_style')
@@ -630,7 +637,12 @@ try {
     assert.equal(plans.length,p+1);
     assert.equal(edits.length,n+1);
     assert.equal(edits.at(-1).n,1);
-    assert.equal(edits.at(-1).images.length,4);
+    assert.equal(edits.at(-1).images.length,2);
+    const source=edits.at(-1).images[1].image_url;
+    const urls=req=>req.input[0].content.filter(x=>x.type==='input_image').map(x=>x.image_url);
+    assert.deepEqual(urls(plans.at(-1)),[source,edits.at(-1).images[0].image_url]);
+    assert.match(edits.at(-1).prompt,/סוודר ירוק/);
+    assert.deepEqual(urls(verifications.at(-1)),[source,'data:image/jpeg;base64,'+jpg(edits.length).toString('base64')]);
     assert.match(edits.at(-1).images[1].image_url,/^data:image\/jpeg;base64,/);
     assert.ok(!JSON.stringify(plans.at(-1)).includes('private caption'));
     assert.deepEqual(await publicRows(reviewIndex), []);
@@ -686,13 +698,26 @@ try {
     assert.deepEqual(await read(reviewIndex),before);
     assert.equal(edits.length,n+1);
   });
+  await test('purchase: block mismatched advice, substituted clothing and verification outages',async()=>{
+    const before=await read(reviewIndex), count=photos().length, n=verifications.length;
+    for(const mode of ['wrongText','wrongPhoto','verifyFail']){
+      reviewMode=mode;
+      await cb(await purchaseChoice());
+      assert.match(sent.at(-1).text,mode==='verifyFail'?/אימות התוצאה/:/תואמת לבגד/);
+      assert.doesNotMatch(sent.at(-1).text,/סוודר ירוק/);
+    }
+    reviewMode='skip';
+    assert.equal(verifications.length,n+3);
+    assert.equal(photos().length,count);
+    assert.deepEqual(await read(reviewIndex),before);
+  });
   await test('purchase: duplicate complements do not discard a valid recommendation',async()=>{
     reviewMode='duplicate';
     const n=edits.length;
     await cb(await purchaseChoice());
     reviewMode='skip';
     assert.equal(edits.length,n+1);
-    assert.equal(edits.at(-1).images.length,4);
+    assert.equal(edits.at(-1).images.length,2);
     assert.deepEqual(await publicRows(reviewIndex),[]);
   });
   await test('button first: save original once, open gallery and consume no quota', async () => {
