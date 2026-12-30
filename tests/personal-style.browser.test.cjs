@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const path = require('node:path');
 
-test('personal style: owner link, mobile and desktop, text fallback, expiry and no public report', async () => {
+test('personal style: public tab, mobile and desktop, text fallback and old links', async () => {
   const browser = await chromium.launch({
     executablePath: process.env.CHROMIUM_PATH,
   });
@@ -39,9 +39,9 @@ test('personal style: owner link, mobile and desktop, text fallback, expiry and 
       styles: [
         { name: 'סגנון לדוגמה', reason: 'הסבר על התאמת הצווארון לתווי הפנים.' },
       ],
-      hasPhoto: true,
+      hasPhoto: true, version: 'v1',
     };
-    let authorized = true,
+    let available = true,
       missingPhoto = false;
     page.on('pageerror', (e) => errors.push(e.message));
     await page.route('**/*', async (r) => {
@@ -68,12 +68,13 @@ test('personal style: owner link, mobile and desktop, text fallback, expiry and 
         assert.equal(request.headers().authorization, undefined);
         return r.fulfill({ headers, json: [] });
       }
-      assert.equal(request.headers().authorization, 'Bearer ' + token);
+      assert.equal(request.headers().authorization, undefined);
       requests.push(u.pathname);
-      if (!authorized) return r.fulfill({ headers, status: 401 });
+      if (!available) return r.fulfill({ headers, status: 404 });
       if (u.pathname === '/api/style')
         return r.fulfill({ headers, json: report });
       assert.equal(u.pathname, '/api/style/photo');
+      assert.equal(u.searchParams.get('version'),report.version);
       if (missingPhoto) return r.fulfill({ headers, status: 404 });
       return r.fulfill({
         headers,
@@ -83,20 +84,19 @@ test('personal style: owner link, mobile and desktop, text fallback, expiry and 
     });
     await page.goto(home);
     const tab = page.getByRole('button', { name: 'המלצות סטייל' });
-    await tab.click();
-    await page.getByText(/אבחון ראשון/).waitFor();
-    assert.equal(
-      await page.locator('#styleAccess').getAttribute('href'),
-      'https://t.me/wardrobely_bot?start=wardrobely_style',
-    );
-    assert.equal(await page.locator('#style article').isVisible(), false);
-    assert.equal(await tab.getAttribute('aria-current'), 'page');
     assert.deepEqual(requests, []);
+    await tab.click();
+    await page.locator('#style img').waitFor();
+    assert.equal(await page.locator('#styleAccess').isVisible(),false);
+    assert.deepEqual(requests, ['/api/style', '/api/style/photo']);
+    requests.length=0;
+    await page.goto('about:blank');
     await page.goto(url);
     await page.locator('#style img').waitFor();
     await page.locator('nav [data-page=today]').click();
     assert.equal(await page.locator('#style article').isVisible(), false);
     await tab.click();
+    await page.waitForLoadState('networkidle');
     assert.equal(await page.locator('#style article').isVisible(), true);
     assert.ok(
       await page.evaluate(
@@ -105,7 +105,7 @@ test('personal style: owner link, mobile and desktop, text fallback, expiry and 
       ),
     );
     assert.equal(page.url(), site);
-    assert.deepEqual(requests, ['/api/style', '/api/style/photo']);
+    assert.deepEqual(requests, ['/api/style', '/api/style/photo', '/api/style']);
     assert.equal(await page.locator('#summary').textContent(), report.summary);
     assert.equal(await page.locator('#summary b').count(), 0);
     assert.deepEqual(
@@ -144,8 +144,8 @@ test('personal style: owner link, mobile and desktop, text fallback, expiry and 
         });
     }
     await page.clock.fastForward(601000);
-    assert.equal(await page.locator('#style article').isVisible(), false);
-    assert.equal(await page.locator('#style code').count(), 0);
+    assert.equal(await page.locator('#style article').isVisible(), true);
+    assert.equal(await page.locator('#style code').count(), 5);
     await page.clock.setFixedTime(now);
     report.hasPhoto = false;
     await page.goto('about:blank');
@@ -153,7 +153,7 @@ test('personal style: owner link, mobile and desktop, text fallback, expiry and 
     await page.waitForURL(site);
     await page.locator('#style article').waitFor();
     assert.equal(await page.locator('#style figure').isVisible(), false);
-    assert.equal(requests.length, 3);
+    assert.equal(requests.length, 4);
     missingPhoto = true;
     report.hasPhoto = true;
     await page.goto('about:blank');
@@ -161,13 +161,14 @@ test('personal style: owner link, mobile and desktop, text fallback, expiry and 
     await page.getByText(/טעינת ההדמיה נכשלה/).waitFor();
     assert.equal(await page.locator('#style article').isVisible(), true);
     assert.equal(await page.locator('#style figure').isVisible(), false);
-    assert.equal(requests.length, 5);
-    authorized = false;
+    assert.equal(requests.length, 6);
+    available = false;
     await page.goto('about:blank');
     await page.goto(url);
-    await page.getByText(/קישור חדש/).waitFor();
+    await page.getByText(/עדיין אין אבחון/).waitFor();
+    assert.equal(await page.locator('#styleAccess').isVisible(),true);
     assert.equal(await page.locator('#style article').isVisible(), false);
-    assert.equal(requests.length, 6);
+    assert.equal(requests.length, 7);
     assert.deepEqual(errors, []);
   } finally {
     await browser.close();

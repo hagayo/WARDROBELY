@@ -144,6 +144,8 @@ const worker = new Miniflare({
           verifications.push(data);
           if(reviewMode==='verifyFail')return Response.json({},{status:503});
           const check={
+            faceColor: ['darker','pants','flattering'].includes(reviewMode) && reviewMode!=='flattering'?'betterShade':'flattering',
+            alternativeShade: ['darker','pants','flattering'].includes(reviewMode)?'כחול נייבי':'',
             reviewMatches:reviewMode!=='wrongText',fittingMatches:reviewMode!=='wrongPhoto',
             decision:reviewMode==='buy'?'buy':reviewMode==='undecided'?'consider':'skip',
             reason:reviewMode==='measure'?'כדאי למדוד שוב':'הירוק יוצר ניגוד חזק ליד הפנים.',
@@ -159,9 +161,9 @@ const worker = new Miniflare({
         if(data.text.format.name==='purchase_review'){
           if(reviewMode==='quota')return Response.json({error:{code:'insufficient_quota',message:'secret detail'}},{status:429});
           return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
-            category:reviewMode==='unclear'?'unclear':'sweaters',garment:'סוודר ירוק',
+            category:reviewMode==='unclear'?'unclear':reviewMode==='pants'?'pants':'sweaters',garment:reviewMode==='pants'?'מכנסיים לבנים':'סוודר ירוק',
             similarId:reviewMode==='similar'?'sweater-1':reviewMode==='invented'?'absent':'',
-            items:reviewMode==='invalid'?['shirt-2']:reviewMode==='duplicate'?['pants-1','pants-1','shoes-1']:['pants-1','shoes-1']
+            items:reviewMode==='pants'?['shirt-1','shoes-1']:reviewMode==='invalid'?['shirt-2']:reviewMode==='duplicate'?['pants-1','pants-1','shoes-1']:['pants-1','shoes-1']
           })}]}]});
         }
         const match = data.input[0].content.some((x) =>
@@ -749,6 +751,19 @@ try {
       await put('wardrobe/catalog.json',catalog);
     }
   });
+  await test('purchase: suggest a shade only for a visibly better upper-body color',async()=>{
+    try {
+      for(const mode of ['darker','flattering','pants']){
+        reviewMode=mode;
+        const n=photos().length;
+        await cb(await purchaseChoice());
+        assert.equal(photos().length,n+1);
+        const caption=photos().at(-1).caption;
+        assert.equal(caption.includes('כחול נייבי'),mode==='darker');
+        assert.equal((await read(reviewIndex)).pending[0].advice.includes('כחול נייבי'),mode==='darker');
+      }
+    } finally { reviewMode='skip'; }
+  });
   await test('purchase: duplicate complements do not discard a valid recommendation',async()=>{
     reviewMode='duplicate';
     const n=edits.length;
@@ -1282,14 +1297,14 @@ try {
     fetch(new URL(path, base), {
       headers: token ? { Authorization: 'Bearer ' + token } : {},
     });
-  const linkToken = () => {
+  const checkStyleLink = () => {
     const report = sent.findLast((x) =>
       x.text?.startsWith('אבחון הצבעים והסטייל שלי'),
     );
     const url = new URL(report.reply_markup.inline_keyboard[0][0].url);
     assert.equal(url.pathname, '/WARDROBELY/');
     assert.equal(url.search, '?view=style');
-    return new URLSearchParams(url.hash.slice(1)).get('style');
+    assert.equal(url.hash,'');
   };
   await test('style: owner consent, expiry and mode isolation before download', async () => {
     const start = [downloads.length, plans.length, edits.length];
@@ -1317,11 +1332,12 @@ try {
     await cb(stale);
     assert.deepEqual([downloads.length, plans.length, edits.length], start);
     assert.equal(await bucket.head(styleKey), null);
+    assert.equal((await privateGet('api/style')).status,404);
     await cb((await styleStart('malformed'))[0]);
     assert.match(sent.at(-1).text, /לא הופעל אבחון/);
     assert.deepEqual([plans.length, edits.length], start.slice(1));
   });
-  await test('style: portrait-only input, five colors in order plus white, one private image and scoped link', async () => {
+  await test('style: portrait-only input, five colors in order plus white, public report and comparison without a token', async () => {
     await put(paidKey, {});
     const catalog = await read('wardrobe/catalog.json'),
       history = await read('archive/index.json');
@@ -1361,8 +1377,8 @@ try {
       ),
     );
     assert.equal(Object.keys(await read(paidKey)).length, 2);
-    const row = await read(styleKey),
-      token = linkToken();
+    const row = await read(styleKey);
+    checkStyleLink();
     assert.ok(row.hasPhoto);
     assert.equal(row.colors.length, 5);
     assert.ok(!JSON.stringify(row).includes('base64'));
@@ -1378,26 +1394,18 @@ try {
     const photo = 'internal/style/' + row.id + '.jpg';
     for (const key of [styleKey, photo])
       assert.equal((await privateGet(key)).status, 404);
-    for (const path of ['api/style', 'api/style/photo']) {
-      for (const wrong of [
-        null,
-        publisher,
-        token + 'x',
-        await signTicket('reviews.' + (Date.now() + 10000), publisher),
-        await signTicket('style-' + row.id + '.' + (Date.now() - 10), publisher),
-      ])
-        assert.equal((await privateGet(path, wrong)).status, 401);
-      const r = await privateGet(path, token);
-      assert.equal(r.status, 200);
-      assert.equal(r.headers.get('cache-control'), 'no-store');
-      if (path.endsWith('photo'))
-        assert.deepEqual(Buffer.from(await r.arrayBuffer()), panorama);
-      else assert.deepEqual((await r.json()).styles, sampleStyle.styles);
-    }
-    assert.equal(
-      (await privateGet('api/style?token=' + encodeURIComponent(token))).status,
-      401,
-    );
+    const response = await privateGet('api/style');
+    assert.equal(response.status,200);
+    assert.equal(response.headers.get('cache-control'),'no-store');
+    const result=await response.json();
+    assert.deepEqual(Object.keys(result).sort(),['colors','hasPhoto','styles','summary','version']);
+    assert.deepEqual(result.styles,sampleStyle.styles);
+    assert.deepEqual(result.colors,row.colors);
+    const picture=await privateGet('api/style/photo?version='+encodeURIComponent(result.version));
+    assert.equal(picture.status,200);
+    assert.equal(picture.headers.get('cache-control'),'no-store');
+    assert.deepEqual(Buffer.from(await picture.arrayBuffer()),panorama);
+    assert.equal((await privateGet('api/style/photo?version=stale')).status,404);
     await cb('closet:style');
     assert.equal(plans.length, p + 1);
     assert.equal(edits.length, e + 1);
@@ -1416,6 +1424,7 @@ try {
     check(plans.at(-1));
     await cb(await purchaseChoice());
     check(plans.at(-1));
+    assert.ok(JSON.stringify(verifications.at(-1).input).includes('#1818FF'));
     const previous = await read(styleKey),
       num = edits.length;
     analysis = {
@@ -1455,7 +1464,7 @@ try {
     assert.equal(saved.colors[1].hex, '#121213');
     const ledger = await read(paidKey);
     await update('/start wardrobely_style');
-    const restored = await privateGet('api/style', linkToken());
+    const restored = await privateGet('api/style');
     assert.equal((await restored.json()).summary, saved.summary);
     assert.equal(plans.length, p + 1);
     assert.equal(edits.length, e + 1);
@@ -1552,15 +1561,14 @@ try {
     assert.equal(edits.length, e);
   });
   await test('style: invalid panorama keeps text, removes old photo and revokes previous view', async () => {
-    const before = await read(styleKey),
-      oldTicket = linkToken();
+    const before = await read(styleKey);
     comparison = jpg(1);
     await cb((await styleStart())[0]);
     assert.match(sent.at(-1).text, /ההדמיה לא התקבלה/);
     assert.equal((await read(styleKey)).hasPhoto, false);
     assert.equal(await bucket.head('internal/style/' + before.id + '.jpg'), null);
-    assert.equal((await privateGet('api/style', oldTicket)).status, 404);
-    assert.equal((await privateGet('api/style/photo', linkToken())).status, 404);
+    assert.equal((await privateGet('api/style')).status, 200);
+    assert.equal((await privateGet('api/style/photo')).status, 404);
     comparison = panorama;
   });
   await test('style: shared limit, text on last slot and no overrun', async () => {

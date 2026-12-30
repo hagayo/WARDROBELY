@@ -31,7 +31,7 @@ import {
   renderPortrait,
 } from './models.js';
 import { claimPaid } from './quota.js';
-import { purchaseAdvice, purchaseFitting, purchaseVerification } from './prompts/purchase.js';
+import { purchaseAdvice, purchaseFitting, purchaseVerification, faceColorCheck } from './prompts/purchase.js';
 
 const decisionNames = {
   buy: 'כדאי לקנות',
@@ -228,7 +228,7 @@ async function analyze(env, source, items, preferences) {
     if (category === 'shirts' && used.has('sweaters')) continue;
     requireValid(used.has(category) || !items.some(x => x.category === category));
   }
-  return { pieces, similar, category: plan.category, garment: plan.garment };
+  return { pieces, similar, category: plan.category, garment: plan.garment, colors: hints.personalStyle?.colors };
 }
 
 function concise(value, max) {
@@ -243,21 +243,26 @@ async function verifyPurchase(env, source, preview, plan) {
     { type: 'input_image', image_url, detail: 'high' },
   ];
   const flag = { type: 'boolean' };
+  const upper = ['shirts', 'sweaters', 'coats'].includes(category);
   const properties = {
+    ...(upper ? {
+      faceColor: { type: 'string', enum: ['flattering', 'neutral', 'betterShade', 'uncertain'] },
+      alternativeShade: string,
+    } : {}),
     reviewMatches: flag, fittingMatches: flag, similarMatches: flag,
     decision: { type: 'string', enum: Object.keys(decisionNames) },
     reason: string, combination: string, similarName: string,
   };
   const response = await openai(env, 'responses', {
     model: 'gpt-5.4-mini',
-    instructions: purchaseVerification,
+    instructions: purchaseVerification + (upper ? faceColorCheck : ''),
     input: [{ role: 'user', content: [
       ...reference('product', source),
       ...(preview ? reference('try-on', asDataUrl(preview.data)) : []),
       ...reference('wearer', bodyPhoto),
       ...pieces.flatMap(x => reference('complement', media + x.image)),
       ...(similar ? reference('similar', media + similar.image) : []),
-      { type: 'input_text', text: JSON.stringify({ garment, category }) },
+      { type: 'input_text', text: JSON.stringify({ garment, category, colors: plan.colors }) },
     ] }],
     text: { format: {
       type: 'json_schema', name: 'purchase_verification', strict: true,
@@ -276,13 +281,20 @@ async function verifyPurchase(env, source, preview, plan) {
     concise(check.reason, 80) && concise(check.combination, 90) &&
     typeof check.similarMatches === 'boolean' &&
     (!check.similarMatches || (similar && concise(check.similarName, 40))));
+  let alternative = '';
+  if (upper && check.faceColor === 'betterShade') {
+    const shade = check.alternativeShade;
+    if (concise(shade, 28) && /^[א-ת][א-ת ׳״'־-]*$/.test(shade) && !garment.includes(shade.trim())) {
+      alternative = 'לגוון הפנים שלך עדיף אותו דגם בצבע ' + shade.trim() + '.';
+    }
+  }
   const overlap = check.similarMatches
     ? 'כבר יש לך פריט דומה - ' + check.similarName
     : 'לא נמצא פריט דומה בארון הזמין.';
   return {
     garment, category, verdict: decisionNames[check.decision],
     summary: check.reason,
-    advice: [check.reason, check.combination, overlap].join('\n'),
+    advice: [check.reason, check.combination, overlap, alternative].filter(Boolean).join('\n'),
   };
 }
 

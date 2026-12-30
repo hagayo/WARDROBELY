@@ -2,6 +2,12 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
+## 6.6.4 - Public style report and upper-body color assessment
+
+Deploy the Worker bundle and verify /health returns wardrobely-6.6.4. GET /api/style returns the current public report without a token. GET /api/style/photo?version=VERSION serves the matching comparison when available. The original upload, internal objects and write operations remain restricted. Open **המלצות סטייל** directly to check the latest saved report. No new analysis is needed.
+
+The existing final purchase evaluation checks shirts, sweaters and coats against the wearer and saved palette when available. Only a clear improvement warrants a specific alternative shade. Check the caption and saved advice for a flattering shirt, a less suitable jacket and trousers.
+
 ## 6.6.3 - Closet-based purchase verdict
 
 New checks compare the product with available wardrobe photos. Only the owner, product and selected complementary items go to the fitting model. The final vision call sees the proposed outfit, selected pieces and optional closest alternative before choosing buy or skip. The caption includes a personal reason, closet pairing and similarity finding. An unclear product gets no verdict. Existing reviews are unchanged.
@@ -29,11 +35,7 @@ The shared monthly limit counts each attempted call separately. Duplicate confir
 
 ## 6.5.1 - Style report and diagnostics
 
-Publish the site changes before switching the Worker to the rebuilt bundle. Verify the version in `/health` is `wardrobely-6.5.1`. No storage migration, menu, secret or binding change is needed.
-
-1. Open **המלצות סטייל** without a ticket. The site must not request or reveal private data. **פתיחה דרך טלגרם** opens the existing owner flow. If there is no report, a new analysis still needs explicit paid confirmation.
-2. With a saved report, open the private link. Check the summary, five shades, styles and optional image. Old `style.html` links redirect into the same tab. After ten minutes the page clears private content. Reopen via Telegram without spending a slot.
-3. Run `npm test` in `worker` for simulated Hebrew punctuation, formatting, field errors and provider failures. The bot identifies the affected stage and field when known. Logs contain only a stage, fixed error code and optional HTTP status. An unsuccessful analysis leaves the saved report untouched. A failed comparison still saves a valid analysis. No automatic paid retries.
+Run `npm test` in `worker` for simulated Hebrew punctuation, formatting, field errors and provider failures. The bot identifies the affected stage and field when known. Logs contain only a stage, fixed error code and optional HTTP status. An unsuccessful analysis leaves the saved report untouched. A failed comparison still saves a valid analysis. No automatic paid retries.
 
 ## 6.5 - Personal style
 
@@ -42,7 +44,7 @@ Keep the current bucket, Images binding, secrets, private Make bridge and six-bu
 1. In the owner's private Telegram chat choose **הארון שלי** then **אבחון צבעים וסטייל**. When a report exists this reopens it for free. Choose **אבחון חדש** to replace it. Send one face photo in even daylight within ten minutes, as a Telegram photo or JPEG up to 12 MiB. Choosing **ביטול** should stop here without a download or model call.
 2. With explicit permission only, choose **אבחון והדמיה בתשלום**. It authorizes up to two calls against the shared 100 monthly slots, one for the portrait analysis and one for the comparison. Only the metadata-filtered photo and fixed instructions go to the analysis model. The comparison gets that photo and the five HEX values. No previous analysis, catalog, caption, conversation or body reference is supplied. Each attempt counts, without automatic paid retries.
 3. Check the Hebrew report for specific observations, five distinct shades with comparisons to nearby alternatives and one to three clothing styles. Inspect the single 2304×768 JPEG from left to right for five shirts in rank order and white at the right, with the same face, framing and lighting throughout. The HEX values are targets. Check likeness, count and color fidelity visually. An unusable portrait or invalid analysis preserves the old report. A failed image or a single remaining slot saves the new text alone.
-4. Check the report on mobile and desktop via the Telegram link. The fragment carries a read-only bearer ticket for this report for ten minutes. Anyone holding the link during that time can view it. Keep it private. The page clears the fragment and fetches `GET /api/style` and, when present, `GET /api/style/photo` via Authorization. Missing, expired or wrong-scope tickets are rejected. Replacing the report invalidates prior links. The original portrait stays out of R2, the public catalog and archive. Telegram retains chat messages. The private upload ledger keeps a file reference pending confirmation for up to 24 hours, pruned on subsequent writes. Completion or cancellation removes the reference.
+4. Check the current public report on mobile and desktop, including the legacy style.html redirect.
 5. Private R2 state is the latest `internal/personal-style.json` and its optional `internal/style/{id}.jpg`. Replacement is conditional, followed by cleanup of the prior image. Check orphaned private images separately after an interrupted save. Only shade names, HEX values and style names inform subsequent on-demand looks, similar inspirations and purchase reviews. Explicit outfit requests still take precedence. Public preferences and the separate 07:00 scheduled task are unchanged.
 
 Run `npm test` from worker/ and `node --test tests/*.test.* worker/inspirations.test.cjs` from the repository root. These use local fixtures and mocked external services. The prompts live in `src/prompts/personal-style.js`.
