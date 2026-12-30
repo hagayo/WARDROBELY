@@ -2,7 +2,13 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
-## 6.6.2 - Purchase photo consistency
+## 6.6.3 - Closet-based purchase verdict
+
+New checks compare the product with available wardrobe photos. Only the owner, product and selected complementary items go to the fitting model. The final vision call sees the proposed outfit, selected pieces and optional closest alternative before choosing buy or skip. The caption includes a personal reason, closet pairing and similarity finding. An unclear product gets no verdict. Existing reviews are unchanged.
+
+Up to three model calls per purchase slot as before. Image input volume increases with the available catalog. After deployment verify /health reports wardrobely-6.6.3. Check a catalog jacket against the actual product, selected shirt, trousers and shoes. Compare the similarity finding to the closet. Mock tests exercise request routing and delivery, not visual quality.
+
+## 6.6.2 - Purchase photo consistency (historical)
 
 The Telegram check uses the uploaded product and owner portrait as the only visual references. Wardrobe suggestions use catalog descriptions. A separate vision request compares the recommendation and any rendered try-on with the original before saving or delivering them. A mismatch or unavailable verification stops delivery. If rendering fails, only verified advice can be returned privately.
 

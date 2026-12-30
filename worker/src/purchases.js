@@ -24,10 +24,10 @@ import {
 } from './core.js';
 import {
   availableItems,
-  verifyItems,
   asDataUrl,
   openai,
   bodyPhoto,
+  media,
   renderPortrait,
 } from './models.js';
 import { claimPaid } from './quota.js';
@@ -35,8 +35,7 @@ import { purchaseAdvice, purchaseFitting, purchaseVerification } from './prompts
 
 const decisionNames = {
   buy: 'כדאי לקנות',
-  consider: 'כדאי למדוד שוב',
-  skip: 'הייתי מוותר',
+  skip: 'לא כדאי לקנות',
 };
 const pathFor = (id, kind) => 'purchases/' + id + '/' + kind + '.jpg';
 async function changeReviews(bucket, apply) {
@@ -149,14 +148,9 @@ export async function publicReviews(bucket, key) {
 
 const string = { type: 'string' };
 const fields = {
-  decision: {
-    type: 'string',
-    enum: [...Object.keys(decisionNames), 'unclear'],
-  },
   category: { type: 'string', enum: [...garmentKinds, 'unclear'] },
   garment: string,
-  summary: string,
-  advice: string,
+  similarId: string,
   items: { type: 'array', items: string },
 };
 async function analyze(env, source, items, preferences) {
@@ -182,9 +176,11 @@ async function analyze(env, source, items, preferences) {
             image(source),
             data({ role: 'wearer' }),
             image(bodyPhoto),
-            data({ preferences, ...hints, wardrobe: items.map(
-              ({ id, category, description, shorts }) => ({ id, category, description, shorts }),
-            ) }),
+            data({ preferences, ...hints }),
+            ...items.flatMap(({ id, category, description, shorts, image: path }) => [
+              data({ role: 'wardrobe', id, category, description, shorts }),
+              image(media + path, 'low'),
+            ]),
           ],
         },
       ],
@@ -208,17 +204,11 @@ async function analyze(env, source, items, preferences) {
     .find((x) => x.type === 'message')
     ?.content.find((x) => x.type === 'output_text');
   const plan = JSON.parse(answer.text);
-  if (plan.decision === 'unclear' || plan.category === 'unclear') return null;
+  if (plan.category === 'unclear') return null;
   requireValid(
-    Object.hasOwn(decisionNames, plan.decision) &&
-      garmentKinds.includes(plan.category) &&
-      shortText(plan.garment) &&
-      plan.garment.length <= 80 &&
-      shortText(plan.summary) &&
-      plan.summary.length <= 120 &&
-      typeof plan.advice === 'string' &&
-      plan.advice.trim() &&
-      plan.advice.length <= 700 &&
+    garmentKinds.includes(plan.category) &&
+      concise(plan.garment, 45) &&
+      typeof plan.similarId === 'string' &&
       Array.isArray(plan.items) &&
       plan.items.length <= 5,
   );
@@ -231,32 +221,49 @@ async function analyze(env, source, items, preferences) {
     used.add(item.category);
     pieces.push(item);
   }
-  return {
-    pieces,
-    category: plan.category,
-    garment: plan.garment,
-    verdict: decisionNames[plan.decision],
-    summary: plan.summary,
-    advice: plan.advice,
-  };
+  const similar = items.find(x => x.id === plan.similarId);
+  if (plan.similarId)
+    requireValid(similar && (similar.shorts ? 'shorts' : similar.category) === plan.category);
+  for (const category of ['pants', 'shoes', 'shirts']) {
+    if (category === 'shirts' && used.has('sweaters')) continue;
+    requireValid(used.has(category) || !items.some(x => x.category === category));
+  }
+  return { pieces, similar, category: plan.category, garment: plan.garment };
 }
 
-async function verifyPurchase(env, source, preview, review) {
-  const image = (image_url) => ({ type: 'input_image', image_url, detail: 'high' });
+function concise(value, max) {
+  return shortText(value) && value.length <= max &&
+    !/[\r\n]|למדוד|תמדוד|מדדת|כדאי למדוד|אולי|ייתכן|(?:^|\s)אם\s/.test(value);
+}
+
+async function verifyPurchase(env, source, preview, plan) {
+  const { pieces, similar, garment, category } = plan;
+  const reference = (role, image_url) => [
+    { type: 'input_text', text: role },
+    { type: 'input_image', image_url, detail: 'high' },
+  ];
+  const flag = { type: 'boolean' };
+  const properties = {
+    reviewMatches: flag, fittingMatches: flag, similarMatches: flag,
+    decision: { type: 'string', enum: Object.keys(decisionNames) },
+    reason: string, combination: string, similarName: string,
+  };
   const response = await openai(env, 'responses', {
     model: 'gpt-5.4-mini',
     instructions: purchaseVerification,
     input: [{ role: 'user', content: [
-      image(source),
-      ...(preview ? [image(asDataUrl(preview.data))] : []),
-      { type: 'input_text', text: JSON.stringify(review) },
+      ...reference('product', source),
+      ...(preview ? reference('try-on', asDataUrl(preview.data)) : []),
+      ...reference('wearer', bodyPhoto),
+      ...pieces.flatMap(x => reference('complement', media + x.image)),
+      ...(similar ? reference('similar', media + similar.image) : []),
+      { type: 'input_text', text: JSON.stringify({ garment, category }) },
     ] }],
     text: { format: {
       type: 'json_schema', name: 'purchase_verification', strict: true,
       schema: {
         type: 'object', additionalProperties: false,
-        properties: { reviewMatches: { type: 'boolean' }, fittingMatches: { type: 'boolean' } },
-        required: ['reviewMatches', 'fittingMatches'],
+        properties, required: Object.keys(properties),
       },
     } },
   }, 30000);
@@ -264,7 +271,19 @@ async function verifyPurchase(env, source, preview, review) {
   const answer = response.output.find(x => x.type === 'message')
     ?.content.find(x => x.type === 'output_text');
   const check = JSON.parse(answer.text);
-  return check.reviewMatches === true && (!preview || check.fittingMatches === true);
+  if (check.reviewMatches !== true || (preview && check.fittingMatches !== true)) return false;
+  requireValid(Object.hasOwn(decisionNames, check.decision) &&
+    concise(check.reason, 80) && concise(check.combination, 90) &&
+    typeof check.similarMatches === 'boolean' &&
+    (!check.similarMatches || (similar && concise(check.similarName, 40))));
+  const overlap = check.similarMatches
+    ? 'כבר יש לך פריט דומה - ' + check.similarName
+    : 'לא נמצא פריט דומה בארון הזמין.';
+  return {
+    garment, category, verdict: decisionNames[check.decision],
+    summary: check.reason,
+    advice: [check.reason, check.combination, overlap].join('\n'),
+  };
 }
 
 // A direct save only writes a sanitized original. No fitting, quota or Images binding.
@@ -311,16 +330,17 @@ export async function reviewGarment(env, id, file) {
     };
   }
   if (!plan) return { status: 'unclear' };
-  const { pieces, ...review } = plan;
+  const { pieces } = plan;
+  let review;
   let preview, failure;
   try {
     preview = await jpeg(
       await renderPortrait(
         env,
-        [source],
+        [source, ...pieces.map(x => media + x.image)],
         purchaseFitting + '\n' + JSON.stringify({
-          product: review.garment,
-          category: review.category,
+          product: plan.garment,
+          category: plan.category,
           complements: pieces.map(({ category, description }) => ({ category, description })),
         }),
       ),
@@ -329,20 +349,21 @@ export async function reviewGarment(env, id, file) {
     failure = styleFailure('fitting', error, 'purchase');
   }
   try {
-    if (!(await verifyPurchase(env, source, preview, review)))
+    review = await verifyPurchase(env, source, preview, plan);
+    if (!review)
       return { status: 'failed', message: 'לא הצלחתי לוודא שהתוצאה תואמת לבגד ששלחת. נסה צילום ממוקד של הפריט.' };
   } catch (error) {
     return { status: 'failed', message: 'אימות התוצאה מול התמונה נכשל. ' +
       styleFailure('verification', error, 'purchase') };
   }
-  await verifyItems(bucket, catalog, [plan]);
+  // A changed closet can invalidate even a negative similarity finding.
+  requireValid((await bucket.head(catalogKey))?.etag === catalog.etag, 409);
   if (failure) {
     // Return advice in the owner chat only. Never publish an incomplete review.
     return {
       status: 'failed',
       message: [
-        review.garment + ' · ' + review.verdict,
-        review.summary,
+        review.verdict + ' · ' + review.garment,
         review.advice,
         'יצירת ההדמיה נכשלה. ' + failure,
       ].join('\n\n'),

@@ -108,19 +108,18 @@ export async function checkPurchase(env, id, file, finish) {
     await sendImage(
       env,
       entry.tryon,
-      [entry.garment + ' · ' + entry.verdict, entry.summary, entry.advice].join(
+      [entry.verdict + ' · ' + entry.garment, entry.advice].join(
         '\n\n',
       ),
       markup(entry),
     );
-    return 'הבדיקה הושלמה. לשמירה באתר הציבורי לחץ על ״אהבתי״.';
+    return '״אהבתי״ ישמור את הפריט באתר הציבורי.';
   } catch {
     await say(
       env,
       [
         entry.garment,
         entry.verdict,
-        entry.summary,
         entry.advice,
         'שליחת ההדמיה נכשלה.',
       ].join('\n'),
