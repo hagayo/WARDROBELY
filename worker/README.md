@@ -2,11 +2,19 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
+## 6.6.9 - Purchase photo before advice
+
+The first model call creates one try-on from the wearer and original product. It receives up to 14 optional available closet images, rotating through shirts, pants, shoes, sweaters and accessories. Closet coats are excluded from these options so they cannot replace the main garment. No predicted name, palette, verdict or suggested color enters this call.
+
+The bot sends the JPEG immediately. Only after Telegram returns a message ID does the second call produce written advice, using the full available catalog, product, wearer, try-on and saved style hints. The bot adds the verdict and buttons to the original photo caption. Caption edit failure falls back to a text reply. There is no comparison gate or automatic retry. The image input count can affect provider costs.
+
+Verify /health reports wardrobely-6.6.9. Test a light jacket and confirm the photo appears before the caption. Visual fidelity needs a live check.
+
 ## 6.6.8 - Direct inspiration delivery
 
 The closet flow checks availability before generation, then saves and sends the generated image without any post-generation model call. The exact flow uses one edit, the closet flow uses one selection and one edit, and both together use three calls. Check /health for wardrobely-6.6.8 after deployment.
 
-## 6.6.7 - Direct purchase try-on
+## 6.6.7 - Direct purchase try-on (historical)
 
 The purchase flow uses one Responses call for selection and advice, then one image edit with the wearer, the uploaded product and chosen closet pieces. The generated JPEG goes directly to Telegram without model review or automatic regeneration. If the gallery write fails, Telegram still gets the image without save or buy buttons. If image generation fails, the owner receives the available recommendation and a failure notice. Only an explicit heart publishes the result.
 

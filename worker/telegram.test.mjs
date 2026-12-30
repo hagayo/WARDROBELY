@@ -48,7 +48,7 @@ let styleResponse, analysis = sampleStyle,
   comparison = panorama;
 let inspirationMode='plain';
 let reviewMode='skip';
-const modelRequests=[];
+const modelRequests=[], sequence=[];
 let messageId = 1000,
   broken = false,
   rejectExact = false,
@@ -117,6 +117,8 @@ const worker = new Miniflare({
         if (broken) return Response.json({ ok: false }, { status: 500 });
         const form = await request.formData();
         const photo = form.get('photo') || form.get('document');
+        sequence.push([method,form.get('caption')]);
+        if (reviewMode==='noDelivery') return Response.json({ok:false},{status:500});
         sent.push({
           message_id: ++messageId,
           method,
@@ -129,7 +131,15 @@ const worker = new Miniflare({
         return Response.json({ ok: true, result: { message_id: messageId } });
       } else {
         const data = await request.json();
-        if (method === 'answerCallbackQuery') callbacks.push(data);
+        if(method==='editMessageCaption'){
+          sequence.push(method);
+          if(reviewMode==='captionFail')return Response.json({ok:false},{status:500});
+          const previous=sent.find(item=>item.message_id===data.message_id);
+          assert.ok(previous);
+          previous.caption=data.caption;
+          previous.markup=data.reply_markup;
+        }
+        else if (method === 'answerCallbackQuery') callbacks.push(data);
         else if (method === 'sendMessage') {
           sent.push({ method, ...data, message_id: ++messageId });
           return Response.json({ ok: true, result: { message_id: messageId } });
@@ -141,6 +151,7 @@ const worker = new Miniflare({
     if (hostname === 'api.openai.com') {
       const data = await request.json();
       modelRequests.push(pathname);
+      sequence.push(pathname);
       if (pathname === '/v1/responses') {
         plans.push(data);
         if (data.text.format.name === 'personal_style' && styleResponse) return styleResponse();
@@ -154,9 +165,8 @@ const worker = new Miniflare({
             combination:'מתאים למכנסיים הכחולים ולנעליים השחורות.',
             similarName:reviewMode==='similar'?'סוודר זית':'',
             alternativeShade:['darker','pants'].includes(reviewMode)?'כחול נייבי':'',
-            category:reviewMode==='blazer'?'coats':reviewMode==='unclear'?'unclear':reviewMode==='pants'?'pants':'sweaters',garment:reviewMode==='blazer'?'בלייזר שמנת':reviewMode==='pants'?'מכנסיים לבנים':'סוודר ירוק',
+            category:['blazer','blueCoat'].includes(reviewMode)?'coats':reviewMode==='unclear'?'unclear':reviewMode==='pants'?'pants':'sweaters',garment:reviewMode==='blueCoat'?'מעיל קפוצ׳ון כחול':reviewMode==='blazer'?'בלייזר שמנת':reviewMode==='pants'?'מכנסיים לבנים':'סוודר ירוק',
             similarId:reviewMode==='similar'?'sweater-1':reviewMode==='invented'?'absent':'',
-            items:reviewMode==='blazer'?['shirt-1','pants-1','shoes-1']:reviewMode==='pants'?['shirt-1','shoes-1']:reviewMode==='invalid'?['shirt-2']:reviewMode==='duplicate'?['pants-1','pants-1','shoes-1']:['pants-1','shoes-1']
           })}]}]});
         }
         const match = data.input[0].content.some((x) =>
@@ -679,15 +689,16 @@ try {
     assert.equal(plans.length,p+1);
     assert.equal(edits.length,n+1);
     assert.equal(edits.at(-1).n,1);
-    assert.equal(edits.at(-1).images.length,4);
+    assert.equal(edits.at(-1).images.length,2+before.items.filter(x=>x.available).length);
     const source=edits.at(-1).images[1].image_url;
     const urls=req=>req.input[0].content.filter(x=>x.type==='input_image').map(x=>x.image_url);
     const wearer=edits.at(-1).images[0].image_url;
     const wardrobe=before.items.filter(x=>x.available).map(x=>new URL('/'+x.image,wearer).href);
-    assert.deepEqual(urls(plans.at(-1)),[source,wearer,...wardrobe]);
+    assert.deepEqual(urls(plans.at(-1)),[wearer,'data:image/jpeg;base64,'+jpg(edits.length).toString('base64'),...wardrobe]);
+    assert.deepEqual(plans.at(-1).input.at(-1).content.filter(x=>x.type==='input_image').map(x=>x.image_url),[source]);
     const selected=edits.at(-1).images.slice(2).map(x=>x.image_url);
-    assert.deepEqual(selected,wardrobe.filter(x=>/pants-1|shoes-1/.test(x)));
-    assert.match(edits.at(-1).prompt,/סוודר ירוק/);
+    assert.deepEqual(selected.slice().sort(),wardrobe.slice().sort());
+
     assert.deepEqual(photos().at(-1).bytes,jpg(edits.length));
     assert.match(edits.at(-1).images[1].image_url,/^data:image\/jpeg;base64,/);
     assert.ok(!JSON.stringify(plans.at(-1)).includes('private caption'));
@@ -725,37 +736,50 @@ try {
     await cb(choice);
     assert.equal(edits.length,n+1);
   });
-  await test('purchase: reject unclear, unavailable or failed fitting without partial review',async()=>{
-    const before=await read(reviewIndex),n=edits.length;
-    for (const [mode, reason] of [
-      ['unclear', /לא זיהיתי/],
-      ['invalid', /לא ניתן לאמת/],
-      ['quota', /מכסת החשבון/],
-      ['fail', /לא כדאי לקנות.*יצירת ההדמיה נכשלה.*503/s],
-    ]) {
-      reviewMode=mode;
-      const requests=plans.length;
-      await cb(await purchaseChoice());
-      assert.equal(plans.length,requests+1);
-      assert.match(sent.at(-1).text,reason);
-      assert.doesNotMatch(sent.at(-1).text,/secret detail/);
-    }
-    reviewMode='skip';
-    assert.deepEqual(await read(reviewIndex),before);
-    assert.equal(edits.length,n+1);
+  await test('purchase: no analysis before successful generation and delivery',async()=>{
+    const before=await read(reviewIndex);
+    try {
+      for (const mode of ['noDelivery','fail']){
+        reviewMode=mode;
+        const start=modelRequests.length;
+        await cb(await purchaseChoice());
+        assert.deepEqual(modelRequests.slice(start),['/v1/images/edits']);
+        assert.match(sent.at(-1).text,mode==='fail'?/יצירת ההדמיה נכשלה/:/שליחת ההדמיה לא אושרה/);
+      }
+      assert.deepEqual(await read(reviewIndex),before);
+    } finally { reviewMode='skip'; }
   });
-  await test('purchase: one plan, one edit, original product plus closet pieces, immediate unfiltered delivery',async()=>{
-    const count=photos().length, n=modelRequests.length;
+  await test('purchase: analysis and caption failures leave the delivered photo visible',async()=>{
+    try {
+      for (const mode of ['unclear','quota','captionFail']){
+        reviewMode=mode;
+        const n=photos().length;
+        await cb(await purchaseChoice());
+        assert.equal(photos().length,n+1);
+        const photo=photos().at(-1);
+        assert.deepEqual(photo.bytes,jpg(edits.length));
+        if(mode==='captionFail'){
+          assert.match(sent.at(-2).text,/סוודר ירוק/);
+        } else {
+          assert.match(photo.caption, mode==='quota'?/מכסת החשבון/:/לא התקבלה המלצה/);
+          assert.doesNotMatch(photo.caption,/secret detail/);
+          assert.equal(photo.markup.inline_keyboard.flat().length,2);
+        }
+      }
+    } finally { reviewMode='skip'; }
+  });
+  await test('purchase: edit, deliver to Telegram, analyze and update the same caption',async()=>{
+    const count=photos().length, n=sequence.length;
     try {
       reviewMode='blazer';
       await cb(await purchaseChoice());
-      assert.deepEqual(modelRequests.slice(n),['/v1/responses','/v1/images/edits']);
+      assert.deepEqual(sequence.slice(n),['/v1/images/edits',['sendPhoto',''],'/v1/responses','editMessageCaption']);
       const refs=edits.at(-1).images.map(x=>x.image_url);
       assert.ok(refs[0].endsWith('profile/full-body.jpg'));
       const source=Buffer.from(refs[1].split(',')[1],'base64');
       assert.deepEqual(await sharp(source).raw().toBuffer(),await sharp(garmentBytes).raw().toBuffer());
       assert.equal(source.includes('private camera'),false);
-      assert.deepEqual(refs.slice(2).map(x=>x.split('/').pop()),['shirt-1.jpg','pants-1.jpg','shoes-1.jpg']);
+      assert.deepEqual(refs.slice(2,5).map(x=>x.split('/').pop()),['shirt-1.jpg','pants-1.jpg','shoes-1.jpg']);
       assert.equal(photos().length,count+1);
       assert.deepEqual(photos().at(-1).bytes,jpg(edits.length));
       assert.match(photos().at(-1).caption,/בלייזר שמנת/);
@@ -763,6 +787,26 @@ try {
       assert.equal((await read(reviewIndex)).pending[0].category,'coats');
       assert.deepEqual(await publicRows(reviewIndex),[]);
     } finally { reviewMode='skip'; }
+  });
+  await test('purchase: a wrong blue coat prediction cannot change the product or the rendering request',async()=>{
+    const catalog=await read('wardrobe/catalog.json');
+    const coat={id:'coat-blue',category:'coats',available:true,description:'blue hooded coat',image:'wardrobe/coats/blue.jpg'};
+    const start=modelRequests.length;
+    try {
+      await put('wardrobe/catalog.json',{...catalog,items:[...catalog.items,coat]});
+      reviewMode='blazer';
+      await cb(await purchaseChoice());
+      const expected=edits.at(-1);
+      reviewMode='blueCoat';
+      await cb(await purchaseChoice());
+      const [context,product]=plans.at(-1).input;
+      assert.ok(context.content.some(x=>x.image_url?.endsWith(coat.image)));
+      assert.deepEqual(product.content.filter(x=>x.image_url).map(x=>x.image_url),[expected.images[1].image_url]);
+      assert.deepEqual(edits.at(-1),expected);
+      assert.ok(!expected.images.some(x=>x.image_url.endsWith(coat.image)));
+      assert.deepEqual(modelRequests.slice(start),['/v1/images/edits','/v1/responses','/v1/images/edits','/v1/responses']);
+      assert.deepEqual(photos().at(-1).bytes,jpg(edits.length));
+    } finally { reviewMode='skip'; await put('wardrobe/catalog.json',catalog); }
   });
   await test('purchase: gallery outage still delivers the generated bytes without unusable actions',async()=>{
     const before=await read(reviewIndex), n=photos().length;
@@ -784,22 +828,22 @@ try {
       await cb(await purchaseChoice());
       assert.match(photos().at(-1).caption,/כבר יש לך פריט דומה - סוודר זית/);
       assert.ok(plans.at(-1).input[0].content.some(x=>x.image_url?.endsWith(sweater.image)));
-      assert.ok(!edits.at(-1).images.some(x=>x.image_url.endsWith(sweater.image)));
+      assert.ok(edits.at(-1).images.some(x=>x.image_url.endsWith(sweater.image)));
       reviewMode='buy';
       await cb(await purchaseChoice());
       assert.match(photos().at(-1).caption,/^כדאי לקנות · סוודר ירוק/);
-      const n=photos().length, before=await read(reviewIndex);
+      const n=photos().length;
       reviewMode='invented';
       await cb(await purchaseChoice());
-      assert.equal(photos().length,n);
-      assert.deepEqual(await read(reviewIndex),before);
+      assert.equal(photos().length,n+1);
+      assert.match(photos().at(-1).caption,/ניתוח הבגד נכשל/);
       for(const mode of ['undecided','measure']){
         reviewMode=mode;
         await cb(await purchaseChoice());
-        assert.equal(photos().at(-1).caption,'סוודר ירוק');
+        assert.match(photos().at(-1).caption,/לא התקבלה המלצה/);
         assert.deepEqual(photos().at(-1).bytes,jpg(edits.length));
       }
-      assert.equal(photos().length,n+2);
+      assert.equal(photos().length,n+3);
     } finally {
       reviewMode='skip';
       await put('wardrobe/catalog.json',catalog);
@@ -818,14 +862,18 @@ try {
       }
     } finally { reviewMode='skip'; }
   });
-  await test('purchase: duplicate complements do not discard a valid recommendation',async()=>{
-    reviewMode='duplicate';
-    const n=edits.length;
-    await cb(await purchaseChoice());
-    reviewMode='skip';
-    assert.equal(edits.length,n+1);
-    assert.equal(edits.at(-1).images.length,4);
-    assert.deepEqual(await publicRows(reviewIndex),[]);
+  await test('purchase: cap reference count and retain category diversity in a large closet',async()=>{
+    const catalog=await read('wardrobe/catalog.json');
+    try {
+      const shirts=Array.from({length:24},(_,i)=>({...items[0],id:'top'+i,image:'wardrobe/shirts/top'+i+'.jpg'}));
+      await put('wardrobe/catalog.json',{...catalog,items:[...shirts,...catalog.items]});
+      await cb(await purchaseChoice());
+      const refs=edits.at(-1).images;
+      assert.equal(refs.length,16);
+      assert.ok(refs.some(x=>x.image_url.includes('/shoes/')));
+      assert.ok(refs.some(x=>x.image_url.includes('/pants/')));
+      assert.deepEqual(await publicRows(reviewIndex),[]);
+    } finally { await put('wardrobe/catalog.json',catalog); }
   });
   await test('button first: save original once, open gallery and consume no quota', async () => {
     const counts = [plans.length, edits.length, cutouts.length];

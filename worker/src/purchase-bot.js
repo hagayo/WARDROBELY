@@ -87,31 +87,36 @@ export async function purchaseGarment(env, u, id, kind, ack) {
   await refreshReview(env, u, entry);
 }
 export async function checkPurchase(env, id, file, finish) {
-  await finish('בודק התאמה לארון ומכין הדמיה…').catch(() => {});
+  await finish('מכין הדמיה…').catch(() => {});
   let photo;
   try {
     photo = await downloadGarment(env, file);
   } catch {
     return 'הורדת התמונה מטלגרם נכשלה. שלח אותה שוב כתמונה.';
   }
-  const result = await reviewGarment(env, id, photo);
+  const result = await reviewGarment(env, id, photo, async bytes => {
+    const sent = await sendJpeg(env, bytes, '', { inline_keyboard: [] });
+    return sent.message_id;
+  });
   if (result.status === 'failed') return result.message;
-  if (!result.preview)
+  if (!result.messageId)
     return {
       limit: 'הגעת למכסה של ' + monthlyRequestLimit + ' בקשות החודש',
       duplicate: 'הבקשה כבר טופלה. לא בוצעה בדיקה נוספת.',
       unavailable: 'חסרה תמונת גוף או הגדרה ליצירת הדמיות.',
-      unclear: 'לא זיהיתי פריט אחד ברור. שלח צילום ממוקד של הבגד.',
     }[result.status];
-  const { entry, preview } = result;
   const saved = result.status === 'saved';
-  const buttons = saved ? markup(entry) : { inline_keyboard: [] };
-  const caption = purchaseCaption(entry);
+  const buttons = saved ? markup(result.entry) : { inline_keyboard: [] };
+  const caption = result.notice || purchaseCaption(result.entry);
   try {
-    await sendJpeg(env, preview.data, caption, buttons);
-    return saved ? '״אהבתי״ ישמור את הפריט באתר הציבורי.' : 'ההדמיה נשלחה. השמירה לא אושרה.';
+    await telegram(env, 'editMessageCaption', {
+      chat_id: env.TELEGRAM_CHAT_ID,
+      message_id: result.messageId,
+      caption,
+      reply_markup: buttons,
+    });
   } catch {
-    await say(env, caption + '\nשליחת ההדמיה נכשלה.', buttons);
-    return 'הבדיקה הסתיימה ללא שליחת ההדמיה.';
+    await say(env, caption, buttons);
   }
+  return saved ? '״אהבתי״ ישמור את הפריט באתר הציבורי.' : 'ההדמיה נשלחה. השמירה לא אושרה.';
 }
