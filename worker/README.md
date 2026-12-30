@@ -2,6 +2,12 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
+## 6.6.5 - Inspiration matching
+
+The closet branch selects the nearest available outer layer separately from the rest of the outfit. A reference jacket with no suitable match should return no match. Before publication, a separate vision call compares the render against the inspiration and selected wardrobe pieces. A failed check leaves the source and any successful exact fitting intact. This adds one provider call per rendered closet version within the existing upload quota. Existing comparisons remain unchanged.
+
+After deployment check /health for wardrobely-6.6.5. Test a dark open jacket over a light shirt with a dark windbreaker available. Confirm the closet version shows the selected outer layer, or reports no match. Automated tests simulate model responses.
+
 ## 6.6.4 - Public style report and upper-body color assessment
 
 Deploy the Worker bundle and verify /health returns wardrobely-6.6.4. GET /api/style returns the current public report without a token. GET /api/style/photo?version=VERSION serves the matching comparison when available. The original upload, internal objects and write operations remain restricted. Open **המלצות סטייל** directly to check the latest saved report. No new analysis is needed.
@@ -95,7 +101,7 @@ Run the optional browser regression with Playwright and Chromium installed in th
 
 ## Telegram inspiration uploads (wardrobely-5.6)
 
-After an upload choose תמונה שלי for the existing free item and personal-look actions, or תמונת השראה to choose a paid generation. The menu warns that the original and results become public. A final action reserves one monthly slot per upload. Exact uses the profile and the reference photo for one image edit. Similar requests one wardrobe plan, validates the IDs and availability, then renders the profile with the chosen items and publishes one archive look. Both runs the two branches concurrently. A failed branch leaves any successful result available. The ordinary three-look command is unchanged.
+After an upload choose תמונה שלי for the existing free item and personal-look actions, or תמונת השראה to choose a paid generation. The menu warns that the original and results become public. A final action reserves one monthly slot per upload. Exact uses the profile and the reference photo for one image edit. Similar requests one wardrobe plan, validates the IDs and availability, then renders the profile with the chosen items and verifies similarity before publishing one archive look. Both runs the two branches concurrently. A failed branch leaves any successful result available. The ordinary three-look command is unchanged.
 
 The two R2 indexes initialize lazily on first use. Each keeps its newest 30 entries, independent of age and of the other index. The Worker removes evicted images after the index write. Like personal uploads, a source JPEG retains its original compression after metadata cleanup. Generated edits use compression 90. Public images must be reachable through the Worker for the model to fetch them. No new credentials, mappings, scheduled jobs or migration are required. Test only with images you intend to publish. Selecting a generation makes paid API calls.
 

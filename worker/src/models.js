@@ -84,8 +84,14 @@ async function style(env, items, request, history, reference) {
     properties: { items: ids, label: { type: 'string' } },
   };
   if (reference) {
-    look.properties.wearing = { type: 'string' };
-    look.required.push('wearing');
+    const coats = items.filter(x => x.category === 'coats').map(x => x.id);
+    look.properties = {
+      hasOuterwear: { type: 'boolean' },
+      outerwearId: { type: 'string', enum: ['', ...coats] },
+      ...look.properties,
+      wearing: { type: 'string' },
+    };
+    look.required = Object.keys(look.properties);
   }
   const schema = {
     type: 'object',
@@ -107,7 +113,7 @@ async function style(env, items, request, history, reference) {
       model: 'gpt-5.4-mini',
       instructions:
         (reference ? inspirationSelection : outfitSelection) +
-        (hints.personalStyle ? applyPersonalStyle : ''),
+        (!reference && hints.personalStyle ? applyPersonalStyle : ''),
 
       input: [
         {
@@ -141,6 +147,16 @@ async function style(env, items, request, history, reference) {
   );
   const styles = new Set();
   const needsShoes = [...allowed.values()].some((x) => x.category === 'shoes');
+  if (reference) {
+    const look = plan.looks[0];
+    const coat = allowed.get(look.outerwearId);
+    if (typeof look.hasOuterwear !== 'boolean' ||
+        (look.hasOuterwear ? coat?.category !== 'coats' : look.outerwearId !== ''))
+      return null;
+    if (look.items.some(id => allowed.get(id)?.category === 'coats' && id !== look.outerwearId))
+      return null;
+    if (coat) look.items = [coat.id, ...look.items.filter(id => id !== coat.id)];
+  }
   return plan.looks.map(({ items: chosen, label, wearing }) => {
     if (reference) requireValid(shortText(wearing));
     requireValid(
@@ -171,7 +187,10 @@ async function renderOutfit(env, look, reference) {
   return renderPortrait(
     env,
     reference ? [reference] : look.pieces.map((x) => media + x.image),
-    reference ? inspirationFitting : outfitFitting(look.wearing),
+    reference ? inspirationFitting : outfitFitting(look.wearing) +
+      (look.pieces[0]?.category === 'coats' && look.wearing
+        ? ' Image 2 is mandatory outerwear. Show it clearly over the selected base layer, preserving the jacket color, details and opening.'
+        : ''),
   );
 }
 export async function renderPortrait(env, references, prompt) {
