@@ -1,5 +1,4 @@
 import { requireValid, json, headers, jpeg, createImage } from './core.js';
-import { permittedTicket } from './grants.js';
 
 const key = 'internal/personal-style.json';
 export const photoKey = (id) => 'internal/style/' + id + '.jpg';
@@ -47,18 +46,15 @@ export async function saveStyle(bucket, prior, id, report, photo) {
       .catch(() => console.warn('Style cleanup incomplete'));
 }
 
-export async function privateStyle(env, auth, image) {
-  const ticket = await permittedTicket(
-    auth,
-    env.LOOK_PUBLISH_TOKEN,
-    /^style-[a-f0-9]{24}$/,
-  );
-  requireValid(ticket, 401);
-  const bucket = env.WARDROBE_BUCKET;
+export async function publicStyle(bucket, image, version) {
   const report = await readStyle(bucket);
-  requireValid(report && ticket.scope === 'style-' + report.id, 404);
+  requireValid(report && (!version || version === report.etag), 404);
   const { summary, colors, styles, hasPhoto } = report;
-  if (!image) return json({ summary, colors, styles, hasPhoto });
+  if (!image) return json({
+    summary, hasPhoto, version: report.etag,
+    colors: colors.map(({ name, hex, reason }) => ({ name, hex, reason })),
+    styles: styles.map(({ name, reason }) => ({ name, reason })),
+  });
   requireValid(hasPhoto, 404);
   const photo = await bucket.get(photoKey(report.id));
   requireValid(photo, 404);

@@ -6,11 +6,11 @@ In the private owner chat choose **הארון שלי** then **איך אני נר
 
 ## 6.5.1 - המלצות סטייל
 
-The new site tab opens the last successful private analysis, including the recommended shades, styles and comparison image when available. Use the Telegram button to get a fresh ten-minute link or begin your first analysis. Reopening a report uses no model calls. [Checks and rollout](worker/README.md#651---style-report-and-diagnostics).
+From 6.6.4, **המלצות סטייל** opens the latest public analysis, palette, clothing styles and comparison image directly. Use Telegram to create a new analysis. Reopening the report uses no model calls.
 
 ## 6.5 - Personal color and style analysis
 
-In **הארון שלי** choose **אבחון צבעים וסטייל**. Confirm before any paid work. The private report includes five ranked shades, their HEX values, up to three styles and a single six-way comparison with white. Reopen the saved report through the same button at no additional model cost. [Setup, privacy and acceptance checks](worker/README.md#65---personal-style).
+In **הארון שלי** choose **אבחון צבעים וסטייל**. Confirm before any paid work. The public report includes five ranked shades, their HEX values, up to three styles and a single six-way comparison with white. Reopen the saved report through the same button at no additional model cost. [Setup, privacy and acceptance checks](worker/README.md#65---personal-style).
 
 ## 6.4 - Import items from a selfie
 

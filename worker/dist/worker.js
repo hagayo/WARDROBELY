@@ -127,83 +127,6 @@ async function changeRecords(bucket, key2, apply) {
   throw Error("Telegram state busy");
 }
 
-// src/grants.js
-var itemPattern = /^item-[0-9a-f]{64}$/;
-var ticketLifetime = 6e5;
-async function signTicket(payload, secret) {
-  const encoder = new TextEncoder();
-  const key2 = await crypto.subtle.importKey(
-    "raw",
-    encoder.encode(secret),
-    { name: "HMAC", hash: "SHA-256" },
-    false,
-    ["sign"]
-  );
-  const signature = await crypto.subtle.sign(
-    "HMAC",
-    key2,
-    encoder.encode("wardrobely/v1/" + payload)
-  );
-  return payload + "." + btoa(String.fromCharCode(...new Uint8Array(signature)));
-}
-async function allocateBatch(bucket, date, requestId) {
-  requireValid(
-    typeof requestId === "string" && /^[a-zA-Z0-9:_-]{8,100}$/.test(requestId)
-  );
-  const fingerprint = await digest(new TextEncoder().encode(requestId));
-  const key2 = "internal/sequence/" + date + ".json";
-  const prefix = date + "-";
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const previous = await bucket.get(key2);
-    const ledger = previous ? await previous.json() : { last: 0, requests: {} };
-    if (ledger.requests[fingerprint]) return ledger.requests[fingerprint];
-    const archive = (await readState(bucket, archiveKey)).value;
-    for (const entry of archive) {
-      if (entry.batch.startsWith(prefix))
-        ledger.last = Math.max(ledger.last, Number(entry.batch.slice(-2)));
-    }
-    let batch;
-    do {
-      requireValid(++ledger.last <= 99, 409, "Daily batch limit reached");
-      batch = prefix + String(ledger.last).padStart(2, "0");
-    } while (await bucket.head("internal/" + batch + ".json"));
-    ledger.requests[fingerprint] = batch;
-    if (await bucket.put(key2, JSON.stringify(ledger), {
-      onlyIf: previous ? { etagMatches: previous.etag } : { etagDoesNotMatch: "*" }
-    }))
-      return batch;
-  }
-  throw json({ error: "Allocation busy. Retry with the same requestId." }, 409);
-}
-async function issueTicket(request, env) {
-  const body = await request.json();
-  requireValid(
-    body && Object.keys(body).length === 1 && typeof body.requestId === "string"
-  );
-  const secret = env.LOOK_PUBLISH_TOKEN;
-  requireValid(secret?.length >= 32, 503, "Publisher disabled");
-  let batch = body.requestId;
-  if (batch.startsWith("item-")) {
-    requireValid(itemPattern.test(batch));
-  } else {
-    await ensureDocuments(env.WARDROBE_BUCKET);
-    batch = await allocateBatch(env.WARDROBE_BUCKET, localDate(), batch);
-  }
-  const expires = Date.now() + ticketLifetime;
-  return json(
-    { batch, expires, token: await signTicket(batch + "." + expires, secret) },
-    201
-  );
-}
-async function permittedTicket(auth, secret, pattern) {
-  if (!secret || secret.length < 32 || !auth?.startsWith("Bearer ") || auth.length > 144)
-    return null;
-  const [batch, expires] = auth.slice(7).split(".");
-  if (!pattern.test(batch) || !/^\d{13}$/.test(expires) || Number(expires) <= Date.now())
-    return null;
-  return matches(auth, await signTicket(batch + "." + expires, secret)) ? { scope: batch, expires: Number(expires) } : null;
-}
-
 // src/style-store.js
 var key = "internal/personal-style.json";
 var photoKey = (id) => "internal/style/" + id + ".jpg";
@@ -242,18 +165,17 @@ async function saveStyle(bucket, prior, id, report, photo2) {
   if (prior?.hasPhoto)
     await bucket.delete(photoKey(prior.id)).catch(() => console.warn("Style cleanup incomplete"));
 }
-async function privateStyle(env, auth, image) {
-  const ticket = await permittedTicket(
-    auth,
-    env.LOOK_PUBLISH_TOKEN,
-    /^style-[a-f0-9]{24}$/
-  );
-  requireValid(ticket, 401);
-  const bucket = env.WARDROBE_BUCKET;
+async function publicStyle(bucket, image, version) {
   const report = await readStyle(bucket);
-  requireValid(report && ticket.scope === "style-" + report.id, 404);
+  requireValid(report && (!version || version === report.etag), 404);
   const { summary, colors, styles, hasPhoto } = report;
-  if (!image) return json({ summary, colors, styles, hasPhoto });
+  if (!image) return json({
+    summary,
+    hasPhoto,
+    version: report.etag,
+    colors: colors.map(({ name, hex, reason }) => ({ name, hex, reason })),
+    styles: styles.map(({ name, reason }) => ({ name, reason }))
+  });
   requireValid(hasPhoto, 404);
   const photo2 = await bucket.get(photoKey(report.id));
   requireValid(photo2, 404);
@@ -598,6 +520,83 @@ async function cleanItemPhoto(images, file) {
   }
 }
 
+// src/grants.js
+var itemPattern = /^item-[0-9a-f]{64}$/;
+var ticketLifetime = 6e5;
+async function signTicket(payload, secret) {
+  const encoder = new TextEncoder();
+  const key2 = await crypto.subtle.importKey(
+    "raw",
+    encoder.encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"]
+  );
+  const signature = await crypto.subtle.sign(
+    "HMAC",
+    key2,
+    encoder.encode("wardrobely/v1/" + payload)
+  );
+  return payload + "." + btoa(String.fromCharCode(...new Uint8Array(signature)));
+}
+async function allocateBatch(bucket, date, requestId) {
+  requireValid(
+    typeof requestId === "string" && /^[a-zA-Z0-9:_-]{8,100}$/.test(requestId)
+  );
+  const fingerprint = await digest(new TextEncoder().encode(requestId));
+  const key2 = "internal/sequence/" + date + ".json";
+  const prefix = date + "-";
+  for (let attempt = 0; attempt < 8; attempt++) {
+    const previous = await bucket.get(key2);
+    const ledger = previous ? await previous.json() : { last: 0, requests: {} };
+    if (ledger.requests[fingerprint]) return ledger.requests[fingerprint];
+    const archive = (await readState(bucket, archiveKey)).value;
+    for (const entry of archive) {
+      if (entry.batch.startsWith(prefix))
+        ledger.last = Math.max(ledger.last, Number(entry.batch.slice(-2)));
+    }
+    let batch;
+    do {
+      requireValid(++ledger.last <= 99, 409, "Daily batch limit reached");
+      batch = prefix + String(ledger.last).padStart(2, "0");
+    } while (await bucket.head("internal/" + batch + ".json"));
+    ledger.requests[fingerprint] = batch;
+    if (await bucket.put(key2, JSON.stringify(ledger), {
+      onlyIf: previous ? { etagMatches: previous.etag } : { etagDoesNotMatch: "*" }
+    }))
+      return batch;
+  }
+  throw json({ error: "Allocation busy. Retry with the same requestId." }, 409);
+}
+async function issueTicket(request, env) {
+  const body = await request.json();
+  requireValid(
+    body && Object.keys(body).length === 1 && typeof body.requestId === "string"
+  );
+  const secret = env.LOOK_PUBLISH_TOKEN;
+  requireValid(secret?.length >= 32, 503, "Publisher disabled");
+  let batch = body.requestId;
+  if (batch.startsWith("item-")) {
+    requireValid(itemPattern.test(batch));
+  } else {
+    await ensureDocuments(env.WARDROBE_BUCKET);
+    batch = await allocateBatch(env.WARDROBE_BUCKET, localDate(), batch);
+  }
+  const expires = Date.now() + ticketLifetime;
+  return json(
+    { batch, expires, token: await signTicket(batch + "." + expires, secret) },
+    201
+  );
+}
+async function permittedTicket(auth, secret, pattern) {
+  if (!secret || secret.length < 32 || !auth?.startsWith("Bearer ") || auth.length > 144)
+    return null;
+  const [batch, expires] = auth.slice(7).split(".");
+  if (!pattern.test(batch) || !/^\d{13}$/.test(expires) || Number(expires) <= Date.now())
+    return null;
+  return matches(auth, await signTicket(batch + "." + expires, secret)) ? { scope: batch, expires: Number(expires) } : null;
+}
+
 // src/catalog.js
 function lastItemNumber(catalog, category) {
   const prefix = categories.get(category);
@@ -788,6 +787,8 @@ var purchaseVerification = `אתה סטייליסט אישי שמכריע אם �
 זהה עצמאית את המוצר המרכזי בתמונה הראשונה. reviewMatches נכון רק אם השם, הצבע והסוג תואמים לו. fittingMatches נכון רק אם בהדמיה רואים על המשתמש את אותו מוצר בצבע ובגזרה הנכונים ואת פריטי ההשלמה שנבחרו מהארון. בספק או בהיעדר הדמיה החזר false. תמונת similar היא להשוואה בלבד. similarMatches נכון רק לחלופה דומה ממש מאותו סוג.
 הכרע buy או skip על בסיס ההדמיה, התאמה לארון, מידת הכפילות והערך החדש למשתמש. אם אין הדמיה הסתמך על התמונות בלבד. זו הדמיה וירטואלית. אין לטעון שהמשתמש מדד, לקבוע מידה, להמליץ למדוד או לסייג ב״אם״. אין לחזור על ההחלטה בטקסט.
 כתוב עברית ישירה בגוף שני זכר. כל שדה שורה אחת. reason עד 65 תווים עם סיבה חזותית אישית להחלטה, למשל השפעת הגוון ליד הפנים. combination עד 70 תווים עם מידת ההתאמה ושמות וצבעי הפריטים שנבחרו בפועל. אם חסר שילוב אמור זאת. similarName שם וצבע קצרים עד 30 תווים של החלופה המאומתת או מחרוזת ריקה. אין להחזיר מזהים או פרטים פרטיים.`;
+var faceColorCheck = `
+לפני ההכרעה בצע בדיקת צבע נפרדת לחלק העליון. השווה את הגוון סמוך לפנים בהדמיה לתמונת המשתמש ולגוונים האישיים כשישנם. בחן בהירות, ניגודיות והאם הצבע מחמיא לפנים או מחוויר אותן. התחשב בתאורה. אל תנחש כשאין ראיות. ההחלטה היא על הצבע המצולם. החזר faceColor בערך flattering, neutral, betterShade או uncertain. רק כשגוון אחר יחמיא בבירור יותר, בחר betterShade וכתוב ב-alternativeShade שם גוון מדויק בעברית בלבד, למשל כחול נייבי. אחרת החזר מחרוזת ריקה. אין לחזור על ההצעה בנימוק או בשילוב.`;
 
 // src/purchases.js
 var decisionNames = {
@@ -967,7 +968,7 @@ async function analyze(env, source, items, preferences) {
     if (category === "shirts" && used.has("sweaters")) continue;
     requireValid(used.has(category) || !items.some((x) => x.category === category));
   }
-  return { pieces, similar, category: plan.category, garment: plan.garment };
+  return { pieces, similar, category: plan.category, garment: plan.garment, colors: hints.personalStyle?.colors };
 }
 function concise(value, max) {
   return shortText(value) && value.length <= max && !/[\r\n]|למדוד|תמדוד|מדדת|כדאי למדוד|אולי|ייתכן|(?:^|\s)אם\s/.test(value);
@@ -979,7 +980,12 @@ async function verifyPurchase(env, source, preview2, plan) {
     { type: "input_image", image_url, detail: "high" }
   ];
   const flag = { type: "boolean" };
+  const upper = ["shirts", "sweaters", "coats"].includes(category);
   const properties = {
+    ...upper ? {
+      faceColor: { type: "string", enum: ["flattering", "neutral", "betterShade", "uncertain"] },
+      alternativeShade: string
+    } : {},
     reviewMatches: flag,
     fittingMatches: flag,
     similarMatches: flag,
@@ -990,14 +996,14 @@ async function verifyPurchase(env, source, preview2, plan) {
   };
   const response = await openai(env, "responses", {
     model: "gpt-5.4-mini",
-    instructions: purchaseVerification,
+    instructions: purchaseVerification + (upper ? faceColorCheck : ""),
     input: [{ role: "user", content: [
       ...reference("product", source),
       ...preview2 ? reference("try-on", asDataUrl(preview2.data)) : [],
       ...reference("wearer", bodyPhoto),
       ...pieces.flatMap((x) => reference("complement", media + x.image)),
       ...similar ? reference("similar", media + similar.image) : [],
-      { type: "input_text", text: JSON.stringify({ garment, category }) }
+      { type: "input_text", text: JSON.stringify({ garment, category, colors: plan.colors }) }
     ] }],
     text: { format: {
       type: "json_schema",
@@ -1016,13 +1022,20 @@ async function verifyPurchase(env, source, preview2, plan) {
   const check = JSON.parse(answer.text);
   if (check.reviewMatches !== true || preview2 && check.fittingMatches !== true) return false;
   requireValid(Object.hasOwn(decisionNames, check.decision) && concise(check.reason, 80) && concise(check.combination, 90) && typeof check.similarMatches === "boolean" && (!check.similarMatches || similar && concise(check.similarName, 40)));
+  let alternative = "";
+  if (upper && check.faceColor === "betterShade") {
+    const shade = check.alternativeShade;
+    if (concise(shade, 28) && /^[א-ת][א-ת ׳״'־-]*$/.test(shade) && !garment.includes(shade.trim())) {
+      alternative = "לגוון הפנים שלך עדיף אותו דגם בצבע " + shade.trim() + ".";
+    }
+  }
   const overlap = check.similarMatches ? "כבר יש לך פריט דומה - " + check.similarName : "לא נמצא פריט דומה בארון הזמין.";
   return {
     garment,
     category,
     verdict: decisionNames[check.decision],
     summary: check.reason,
-    advice: [check.reason, check.combination, overlap].join("\n")
+    advice: [check.reason, check.combination, overlap, alternative].filter(Boolean).join("\n")
   };
 }
 async function saveFavorite(bucket, id, file) {
@@ -2468,7 +2481,7 @@ var LRI = String.fromCodePoint(8294);
 var PDI = String.fromCodePoint(8297);
 function styleOffer(id) {
   return {
-    text: "התמונה תישלח ל־OpenAI לאבחון ולהדמיה, עד שתי בקשות בתשלום. התוצאה תישמר באופן פרטי במקום האבחון הקודם. הגוונים והסגנונות ישמשו להמלצות עתידיות. תמונת המקור לא תתווסף לארון.",
+    text: "התמונה תישלח ל־OpenAI לאבחון ולהדמיה, עד שתי בקשות בתשלום. האבחון וההדמיה יוצגו באתר הציבורי במקום האבחון הקודם. הגוונים והסגנונות ישמשו להמלצות עתידיות. תמונת המקור לא תתווסף לארון.",
     reply_markup: {
       inline_keyboard: [
         [
@@ -2494,18 +2507,7 @@ async function present(env, report, note = "") {
     ...report.styles.map((x) => x.name + " - " + x.reason)
   ];
   if (note) lines.push("", note);
-  if (env.LOOK_PUBLISH_TOKEN?.length >= 32) {
-    const grant = await signTicket(
-      "style-" + report.id + "." + (Date.now() + ticketLifetime),
-      env.LOOK_PUBLISH_TOKEN
-    );
-    rows.push([
-      {
-        text: "לצפייה פרטית באתר למשך 10 דקות",
-        url: site + "?view=style#style=" + encodeURIComponent(grant)
-      }
-    ]);
-  }
+  rows.push([{ text: "המלצות סטייל באתר", url: site + "?view=style" }]);
   rows.push([button("אבחון חדש", "style:new")]);
   await say(env, lines.join("\n"), { inline_keyboard: rows });
   if (report.hasPhoto)
@@ -2584,7 +2586,7 @@ async function styleAction(env, u, id, op, ack) {
       "שמירת האבחון לא אומתה. בדוק את האבחון דרך ״הארון שלי״ לפני ניסיון חדש."
     );
   }
-  await status("האבחון נשמר באופן פרטי.").catch(() => {
+  await status("האבחון זמין באתר.").catch(() => {
   });
   return present(env, { ...report, id, hasPhoto: !!photo2 }, note);
 }
@@ -3487,7 +3489,7 @@ async function readPublic(bucket, key2, env) {
     return json(
       {
         status: ready ? "ready" : "missing",
-        version: "wardrobely-6.6.3",
+        version: "wardrobely-6.6.4",
         backgroundRemovalConfigured: typeof env.WARDROBE_IMAGES?.input === "function",
         itemGrants: "item-v1",
         monthlyRequestLimit,
@@ -3552,7 +3554,7 @@ async function route(request, env) {
   if (method === "OPTIONS") return new Response(null, { status: 204, headers });
   const auth = request.headers.get("Authorization");
   if (method === "GET" && (key2 === "api/style" || key2 === "api/style/photo"))
-    return privateStyle(env, auth, key2 === "api/style/photo");
+    return publicStyle(bucket, key2 === "api/style/photo", new URL(request.url).searchParams.get("version"));
   if (method === "GET") return readPublic(bucket, key2, env);
   requireValid(
     !env.WARDROBE_ADMIN_TOKEN || env.WARDROBE_ADMIN_TOKEN !== env.LOOK_PUBLISH_TOKEN,

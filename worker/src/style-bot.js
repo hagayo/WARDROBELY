@@ -9,7 +9,6 @@ import {
   telegram,
   uploadLedger,
 } from './telegram.js';
-import { signTicket, ticketLifetime } from './grants.js';
 import { claimPaid, monthlyRequestLimit } from './quota.js';
 import { analyzePortrait, renderComparison } from './style-models.js';
 import { readStyle, saveStyle, photoKey } from './style-store.js';
@@ -19,7 +18,7 @@ const PDI = String.fromCodePoint(0x2069);
 
 export function styleOffer(id) {
   return {
-    text: 'התמונה תישלח ל־OpenAI לאבחון ולהדמיה, עד שתי בקשות בתשלום. התוצאה תישמר באופן פרטי במקום האבחון הקודם. הגוונים והסגנונות ישמשו להמלצות עתידיות. תמונת המקור לא תתווסף לארון.',
+    text: 'התמונה תישלח ל־OpenAI לאבחון ולהדמיה, עד שתי בקשות בתשלום. האבחון וההדמיה יוצגו באתר הציבורי במקום האבחון הקודם. הגוונים והסגנונות ישמשו להמלצות עתידיות. תמונת המקור לא תתווסף לארון.',
     reply_markup: {
       inline_keyboard: [
         [
@@ -47,18 +46,7 @@ async function present(env, report, note = '') {
     ...report.styles.map((x) => x.name + ' - ' + x.reason),
   ];
   if (note) lines.push('', note);
-  if (env.LOOK_PUBLISH_TOKEN?.length >= 32) {
-    const grant = await signTicket(
-      'style-' + report.id + '.' + (Date.now() + ticketLifetime),
-      env.LOOK_PUBLISH_TOKEN,
-    );
-    rows.push([
-      {
-        text: 'לצפייה פרטית באתר למשך 10 דקות',
-        url: site + '?view=style#style=' + encodeURIComponent(grant),
-      },
-    ]);
-  }
+  rows.push([{ text: 'המלצות סטייל באתר', url: site + '?view=style' }]);
   rows.push([button('אבחון חדש', 'style:new')]);
   await say(env, lines.join('\n'), { inline_keyboard: rows });
   if (report.hasPhoto)
@@ -150,6 +138,6 @@ export async function styleAction(env, u, id, op, ack) {
       'שמירת האבחון לא אומתה. בדוק את האבחון דרך ״הארון שלי״ לפני ניסיון חדש.',
     );
   }
-  await status('האבחון נשמר באופן פרטי.').catch(() => {});
+  await status('האבחון זמין באתר.').catch(() => {});
   return present(env, { ...report, id, hasPhoto: !!photo }, note);
 }
