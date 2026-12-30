@@ -46,6 +46,8 @@ const sampleStyle = {
 };
 let styleResponse, analysis = sampleStyle,
   comparison = panorama;
+let inspirationMode='plain';
+const inspirationChecks=[];
 let reviewMode='skip';
 const verifications=[];
 let messageId = 1000,
@@ -154,6 +156,11 @@ const worker = new Miniflare({
           };
           return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(check)}]}]});
         }
+        if(data.text.format.name==='inspiration_check'){
+          inspirationChecks.push(data);
+          const result={focalMatch:inspirationMode!=='polo',piecesMatch:inspirationMode!=='swapped'};
+          return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(result)}]}]});
+        }
         plans.push(data);
         if (data.text.format.name === 'personal_style' && styleResponse) return styleResponse();
         if (data.text.format.name === 'personal_style')
@@ -174,7 +181,11 @@ const worker = new Miniflare({
           looks: (match ? (noMatch ? [] : [1]) : [1, 2, 3]).map((n) => ({
             items: ['shirt-1', 'pants-' + (invalid ? 4 : n), 'shoes-1'],
             label: 'תיאור ' + n,
-            ...(match ? { wearing: 'שרוולים מקופלים' } : {}),
+            ...(match ? {
+              wearing: 'שרוולים מקופלים',
+              hasOuterwear: inspirationMode!=='plain',
+              outerwearId: ['plain','omitted'].includes(inspirationMode)?'':'coat-003',
+            } : {}),
           })),
         };
         return Response.json({
@@ -600,6 +611,36 @@ try {
     assert.deepEqual(await publicRows('archive/index.json'), before);
     assert.equal((await publicRows(tryons)).length, rooms.length + 1);
     assert.match(sent.at(-1).text, /לא נמצאה/);
+  });
+  await test('inspiration: preserve a black jacket, block polo substitutions and unavailable coats',async()=>{
+    const catalog=await read('wardrobe/catalog.json');
+    const coat={id:'coat-003',category:'coats',image:'wardrobe/coats/coat-003.jpg',
+      description:'black nylon nike windbreaker yellow swoosh',available:true};
+    try {
+      await put('wardrobe/catalog.json',{...catalog,items:[...items,coat]});
+      inspirationMode='jacket';
+      await cb((await inspirationMenu())[1].callback_data);
+      const selected=edits.at(-1).images.map(x=>x.image_url).slice(1);
+      assert.ok(selected[0].endsWith(coat.image));
+      assert.ok(selected.some(url=>url.endsWith('shirt-1.jpg')));
+      const checked=inspirationChecks.at(-1).input[0].content.map(x=>x.image_url);
+      assert.ok(checked[0].endsWith((await publicRows(inspirations))[0].image));
+      assert.equal(checked[1],'data:image/jpeg;base64,'+jpg(edits.length).toString('base64'));
+      assert.deepEqual(checked.slice(2),selected);
+      const before=await publicRows('archive/index.json'), n=edits.length, delivered=photos().length;
+      assert.equal(before[0].inspirationId,(await publicRows(inspirations))[0].inspirationId);
+      for (const mode of ['polo','swapped','omitted','unavailable']){
+        inspirationMode=mode;
+        if(mode==='unavailable')await put('wardrobe/catalog.json',{...catalog,items:[...items,{...coat,available:false}]});
+        await cb((await inspirationMenu())[1].callback_data);
+        assert.deepEqual(await publicRows('archive/index.json'),before);
+        assert.equal(photos().length,delivered);
+      }
+      assert.equal(edits.length,n+2);
+    } finally {
+      inspirationMode='plain';
+      await put('wardrobe/catalog.json',catalog);
+    }
   });
   await test('independent 30-photo caps, concurrent updates and no time expiry', async () => {
     for (const kind of ['originals', 'tryons']) {
