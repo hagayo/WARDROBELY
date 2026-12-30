@@ -145,12 +145,16 @@ const worker = new Miniflare({
         if(data.text.format.name==='purchase_verification'){
           verifications.push(data);
           if(reviewMode==='verifyFail')return Response.json({},{status:503});
+          if(reviewMode==='incomplete')return Response.json({status:'incomplete',output:[]});
+          if(reviewMode==='refusal')return Response.json({output:[{type:'message',content:[{type:'refusal'}]}]});
           const check={
             faceColor: ['darker','pants','flattering'].includes(reviewMode) && reviewMode!=='flattering'?'betterShade':'flattering',
             alternativeShade: ['darker','pants','flattering'].includes(reviewMode)?'כחול נייבי':'',
-            reviewMatches:reviewMode!=='wrongText',fittingMatches:reviewMode!=='wrongPhoto',
+            reviewMatches:reviewMode!=='wrongText',
+            productFit:reviewMode==='wrongPhoto'?'mismatch':reviewMode==='uncertain'?'uncertain':'match',
+            complements:reviewMode==='wrongShoes'?'mismatch':reviewMode==='blazer'?'minor':'match',
             decision:reviewMode==='buy'?'buy':reviewMode==='undecided'?'consider':'skip',
-            reason:reviewMode==='measure'?'כדאי למדוד שוב':'הירוק יוצר ניגוד חזק ליד הפנים.',
+            reason:reviewMode==='blazer'?'גוון השמנת בהיר מדי ליד הפנים.':reviewMode==='measure'?'כדאי למדוד שוב':'הירוק יוצר ניגוד חזק ליד הפנים.',
             combination:'מתאים למכנסיים הכחולים ולנעליים השחורות.',
             similarMatches:reviewMode==='similar',similarName:reviewMode==='similar'?'סוודר זית':''
           };
@@ -168,9 +172,9 @@ const worker = new Miniflare({
         if(data.text.format.name==='purchase_review'){
           if(reviewMode==='quota')return Response.json({error:{code:'insufficient_quota',message:'secret detail'}},{status:429});
           return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
-            category:reviewMode==='unclear'?'unclear':reviewMode==='pants'?'pants':'sweaters',garment:reviewMode==='pants'?'מכנסיים לבנים':'סוודר ירוק',
+            category:reviewMode==='blazer'?'coats':reviewMode==='unclear'?'unclear':reviewMode==='pants'?'pants':'sweaters',garment:reviewMode==='blazer'?'בלייזר שמנת':reviewMode==='pants'?'מכנסיים לבנים':'סוודר ירוק',
             similarId:reviewMode==='similar'?'sweater-1':reviewMode==='invented'?'absent':'',
-            items:reviewMode==='pants'?['shirt-1','shoes-1']:reviewMode==='invalid'?['shirt-2']:reviewMode==='duplicate'?['pants-1','pants-1','shoes-1']:['pants-1','shoes-1']
+            items:reviewMode==='blazer'?['shirt-1','pants-1','shoes-1']:reviewMode==='pants'?['shirt-1','shoes-1']:reviewMode==='invalid'?['shirt-2']:reviewMode==='duplicate'?['pants-1','pants-1','shoes-1']:['pants-1','shoes-1']
           })}]}]});
         }
         const match = data.input[0].content.some((x) =>
@@ -753,18 +757,43 @@ try {
     assert.deepEqual(await read(reviewIndex),before);
     assert.equal(edits.length,n+1);
   });
-  await test('purchase: block mismatched advice, substituted clothing and verification outages',async()=>{
+  await test('purchase: distinguish product identity, incomplete checks and rejected previews',async()=>{
     const before=await read(reviewIndex), count=photos().length, n=verifications.length;
-    for(const mode of ['wrongText','wrongPhoto','verifyFail']){
-      reviewMode=mode;
+    const cases=[
+      ['wrongText',/זיהוי הבגד/,false],
+      ['incomplete',/לא השלים/,false],
+      ['refusal',/לא החזיר תשובה/,false],
+      ['verifyFail',/אימות התוצאה/,false],
+      ['wrongPhoto',/הבגד שבה/,true],
+      ['uncertain',/הבגד שבה/,true],
+      ['wrongShoes',/פריטי הארון שבה/,true],
+    ];
+    try {
+      for(const [mode,reason,advice] of cases){
+        reviewMode=mode;
+        await cb(await purchaseChoice());
+        const text=sent.at(-1).text;
+        assert.match(text,reason);
+        assert.equal(text.includes('לא כדאי לקנות · סוודר ירוק'),advice);
+        assert.doesNotMatch(text,/צילום ממוקד/);
+      }
+      assert.equal(verifications.length,n+cases.length);
+      assert.equal(photos().length,count);
+      assert.deepEqual(await read(reviewIndex),before);
+    } finally { reviewMode='skip'; }
+  });
+  await test('purchase: minor complement differences keep a verified cream blazer and its actions',async()=>{
+    const count=photos().length, n=verifications.length;
+    try {
+      reviewMode='blazer';
       await cb(await purchaseChoice());
-      assert.match(sent.at(-1).text,mode==='verifyFail'?/אימות התוצאה/:/תואמת לבגד/);
-      assert.doesNotMatch(sent.at(-1).text,/סוודר ירוק/);
-    }
-    reviewMode='skip';
-    assert.equal(verifications.length,n+3);
-    assert.equal(photos().length,count);
-    assert.deepEqual(await read(reviewIndex),before);
+      assert.equal(verifications.length,n+1);
+      assert.equal(photos().length,count+1);
+      assert.match(photos().at(-1).caption,/בלייזר שמנת/);
+      assert.equal(photos().at(-1).markup.inline_keyboard.flat().length,2);
+      assert.equal((await read(reviewIndex)).pending[0].category,'coats');
+      assert.deepEqual(await publicRows(reviewIndex),[]);
+    } finally { reviewMode='skip'; }
   });
   await test('purchase: buyer verdict, real closet alternative and rejection of uncertain or invented answers',async()=>{
     const catalog=await read('wardrobe/catalog.json');

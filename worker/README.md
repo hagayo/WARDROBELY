@@ -2,6 +2,12 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
+## 6.6.6 - Purchase verification
+
+The final check separately assesses the product identification, the rendered garment and the supporting wardrobe items. Minor changes to supporting details can pass. An unverified rendering is withheld without saving a partial review. When the original product and assessment are verified, Telegram can still return advice based on the source images. Incomplete provider results and identification conflicts stop the review with distinct messages. Logs contain fixed reason codes. No extra model calls or retries.
+
+After deployment check /health for wardrobely-6.6.6. With a product photo featuring multiple layers, check that the dominant garment, visible color and personalized advice agree. The automated tests simulate provider classifications and do not measure visual accuracy.
+
 ## 6.6.5 - Inspiration matching
 
 The closet branch selects the nearest available outer layer separately from the rest of the outfit. A reference jacket with no suitable match should return no match. Before publication, a separate vision call compares the render against the inspiration and selected wardrobe pieces. A failed check leaves the source and any successful exact fitting intact. This adds one provider call per rendered closet version within the existing upload quota. Existing comparisons remain unchanged.
