@@ -88,7 +88,14 @@ export async function purchaseGarment(env, u, id, kind, ack) {
 }
 export async function checkPurchase(env, id, file, finish) {
   await finish('בודק התאמה לארון ומכין הדמיה…').catch(() => {});
-  const result = await reviewGarment(env, id, await downloadGarment(env, file));
+  let photo;
+  try {
+    photo = await downloadGarment(env, file);
+  } catch {
+    return 'הורדת התמונה מטלגרם נכשלה. שלח אותה שוב כתמונה.';
+  }
+  const result = await reviewGarment(env, id, photo);
+  if (result.status === 'failed') return result.message;
   if (result.status !== 'saved')
     return {
       limit: 'הגעת למכסה של ' + monthlyRequestLimit + ' בקשות החודש',

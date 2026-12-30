@@ -9,7 +9,7 @@ export class StyleError extends Error {
   }
 }
 
-export function styleFailure(stage, error) {
+export function styleFailure(stage, error, feature = 'personal-style') {
   let code = 'unexpected',
     message = 'אירעה תקלה פנימית בעיבוד התוצאה.';
   if (error instanceof StyleError) {
@@ -49,7 +49,7 @@ export function styleFailure(stage, error) {
     }
   }
   console.warn(
-    'personal-style',
+    feature,
     JSON.stringify({
       stage,
       code,

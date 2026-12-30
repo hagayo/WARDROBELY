@@ -144,8 +144,9 @@ const worker = new Miniflare({
         if (data.text.format.name === 'personal_style')
           return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(analysis)}]}]});
         if(data.text.format.name==='purchase_review'){
+          if(reviewMode==='quota')return Response.json({error:{code:'insufficient_quota',message:'secret detail'}},{status:429});
           return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
-            decision:reviewMode==='unclear'?'unclear':'skip',category:'sweaters',garment:'סוודר ירוק',summary:'דומה לסוודר שכבר יש לך',advice:'אפשר לשלב אותו עם המכנסיים הכחולים.',items:reviewMode==='invalid'?['shirt-2']:['pants-1','shoes-1']
+            decision:reviewMode==='unclear'?'unclear':'skip',category:'sweaters',garment:'סוודר ירוק',summary:'דומה לסוודר שכבר יש לך',advice:'אפשר לשלב אותו עם המכנסיים הכחולים.',items:reviewMode==='invalid'?['shirt-2']:reviewMode==='duplicate'?['pants-1','pants-1','shoes-1']:['pants-1','shoes-1']
           })}]}]});
         }
         const match = data.input[0].content.some((x) =>
@@ -668,10 +669,31 @@ try {
   });
   await test('purchase: reject unclear, unavailable or failed fitting without partial review',async()=>{
     const before=await read(reviewIndex),n=edits.length;
-    for (reviewMode of ['unclear','invalid','fail'])await cb(await purchaseChoice());
+    for (const [mode, reason] of [
+      ['unclear', /לא זיהיתי/],
+      ['invalid', /לא ניתן לאמת/],
+      ['quota', /מכסת החשבון/],
+      ['fail', /הייתי מוותר.*יצירת ההדמיה נכשלה.*503/s],
+    ]) {
+      reviewMode=mode;
+      const requests=plans.length;
+      await cb(await purchaseChoice());
+      assert.equal(plans.length,requests+1);
+      assert.match(sent.at(-1).text,reason);
+      assert.doesNotMatch(sent.at(-1).text,/secret detail/);
+    }
     reviewMode='skip';
     assert.deepEqual(await read(reviewIndex),before);
     assert.equal(edits.length,n+1);
+  });
+  await test('purchase: duplicate complements do not discard a valid recommendation',async()=>{
+    reviewMode='duplicate';
+    const n=edits.length;
+    await cb(await purchaseChoice());
+    reviewMode='skip';
+    assert.equal(edits.length,n+1);
+    assert.equal(edits.at(-1).images.length,4);
+    assert.deepEqual(await publicRows(reviewIndex),[]);
   });
   await test('button first: save original once, open gallery and consume no quota', async () => {
     const counts = [plans.length, edits.length, cutouts.length];
