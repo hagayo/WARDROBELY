@@ -2,6 +2,14 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
+## 6.6.2 - Purchase photo consistency
+
+The Telegram check uses the uploaded product and owner portrait as the only visual references. Wardrobe suggestions use catalog descriptions. A separate vision request compares the recommendation and any rendered try-on with the original before saving or delivering them. A mismatch or unavailable verification stops delivery. If rendering fails, only verified advice can be returned privately.
+
+One monthly purchase slot now covers up to three provider calls (analysis, fitting and verification). Verification adds latency and provider cost. There are no automatic retries. Existing reviews remain unchanged.
+
+After deployment check /health for wardrobely-6.6.2. Test with a light blazer over a white shirt. Confirm both the Hebrew recommendation and the rendered outer layer match the product, with the owner's face retained. A simulated verification response in npm test checks delivery logic only.
+
 ## 6.6 - Selfie style review
 
 Use the existing owner chat, Make mapping, bucket, Images binding and OpenAI credentials. The six main buttons, website and scheduled task are unchanged. Run `npm test` locally. After approval, back up the current Worker and settings, deploy the rebuilt `dist/worker.js` and check for `wardrobely-6.6` in `/health`.

@@ -28,11 +28,10 @@ import {
   asDataUrl,
   openai,
   bodyPhoto,
-  media,
   renderPortrait,
 } from './models.js';
 import { claimPaid } from './quota.js';
-import { purchaseAdvice, purchaseFitting } from './prompts/purchase.js';
+import { purchaseAdvice, purchaseFitting, purchaseVerification } from './prompts/purchase.js';
 
 const decisionNames = {
   buy: 'כדאי לקנות',
@@ -179,15 +178,13 @@ async function analyze(env, source, items, preferences) {
         {
           role: 'user',
           content: [
-            image(bodyPhoto),
+            data({ role: 'product' }),
             image(source),
-            data({ preferences, ...hints }),
-            ...items.flatMap(
-              ({ id, category, image: path, description, shorts }) => [
-                data({ id, category, description, shorts }),
-                image(media + path, 'low'),
-              ],
-            ),
+            data({ role: 'wearer' }),
+            image(bodyPhoto),
+            data({ preferences, ...hints, wardrobe: items.map(
+              ({ id, category, description, shorts }) => ({ id, category, description, shorts }),
+            ) }),
           ],
         },
       ],
@@ -244,6 +241,32 @@ async function analyze(env, source, items, preferences) {
   };
 }
 
+async function verifyPurchase(env, source, preview, review) {
+  const image = (image_url) => ({ type: 'input_image', image_url, detail: 'high' });
+  const response = await openai(env, 'responses', {
+    model: 'gpt-5.4-mini',
+    instructions: purchaseVerification,
+    input: [{ role: 'user', content: [
+      image(source),
+      ...(preview ? [image(asDataUrl(preview.data))] : []),
+      { type: 'input_text', text: JSON.stringify(review) },
+    ] }],
+    text: { format: {
+      type: 'json_schema', name: 'purchase_verification', strict: true,
+      schema: {
+        type: 'object', additionalProperties: false,
+        properties: { reviewMatches: { type: 'boolean' }, fittingMatches: { type: 'boolean' } },
+        required: ['reviewMatches', 'fittingMatches'],
+      },
+    } },
+  }, 30000);
+  if (response.status && response.status !== 'completed') return false;
+  const answer = response.output.find(x => x.type === 'message')
+    ?.content.find(x => x.type === 'output_text');
+  const check = JSON.parse(answer.text);
+  return check.reviewMatches === true && (!preview || check.fittingMatches === true);
+}
+
 // A direct save only writes a sanitized original. No fitting, quota or Images binding.
 export async function saveFavorite(bucket, id, file) {
   requireValid(/^[a-f0-9]{24}$/.test(id));
@@ -294,12 +317,23 @@ export async function reviewGarment(env, id, file) {
     preview = await jpeg(
       await renderPortrait(
         env,
-        [source, ...pieces.map((x) => media + x.image)],
-        purchaseFitting,
+        [source],
+        purchaseFitting + '\n' + JSON.stringify({
+          product: review.garment,
+          category: review.category,
+          complements: pieces.map(({ category, description }) => ({ category, description })),
+        }),
       ),
     );
   } catch (error) {
     failure = styleFailure('fitting', error, 'purchase');
+  }
+  try {
+    if (!(await verifyPurchase(env, source, preview, review)))
+      return { status: 'failed', message: 'לא הצלחתי לוודא שהתוצאה תואמת לבגד ששלחת. נסה צילום ממוקד של הפריט.' };
+  } catch (error) {
+    return { status: 'failed', message: 'אימות התוצאה מול התמונה נכשל. ' +
+      styleFailure('verification', error, 'purchase') };
   }
   await verifyItems(bucket, catalog, [plan]);
   if (failure) {
