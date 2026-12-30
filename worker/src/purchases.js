@@ -1,3 +1,4 @@
+import { styleFailure } from './style-errors.js';
 import { styleHints } from './style-store.js';
 import { applyPersonalStyle } from './prompts/personal-style.js';
 import {
@@ -210,7 +211,7 @@ async function analyze(env, source, items, preferences) {
     .find((x) => x.type === 'message')
     ?.content.find((x) => x.type === 'output_text');
   const plan = JSON.parse(answer.text);
-  if (plan.decision === 'unclear') return null;
+  if (plan.decision === 'unclear' || plan.category === 'unclear') return null;
   requireValid(
     Object.hasOwn(decisionNames, plan.decision) &&
       garmentKinds.includes(plan.category) &&
@@ -224,11 +225,15 @@ async function analyze(env, source, items, preferences) {
       Array.isArray(plan.items) &&
       plan.items.length <= 5,
   );
-  const pieces = plan.items.map((id) => items.find((x) => x.id === id));
-  requireValid(
-    pieces.every(Boolean) &&
-      new Set(pieces.map((x) => x.category)).size === pieces.length,
-  );
+  const pieces = [];
+  const used = new Set([plan.category === 'shorts' ? 'pants' : plan.category]);
+  for (const id of plan.items) {
+    const item = items.find((x) => x.id === id);
+    requireValid(item);
+    if (used.has(item.category)) continue;
+    used.add(item.category);
+    pieces.push(item);
+  }
   return {
     pieces,
     category: plan.category,
@@ -269,17 +274,46 @@ export async function reviewGarment(env, id, file) {
   const slot = await claimPaid(bucket, 'purchase:' + id, localDate());
   if (slot !== 'ok') return { status: slot };
   const source = asDataUrl(original.data);
-  const plan = await analyze(env, source, availableItems(catalog), preferences);
+  let plan;
+  try {
+    plan = await analyze(env, source, availableItems(catalog), preferences);
+  } catch (error) {
+    const detail = styleFailure('analysis', error, 'purchase');
+    return {
+      status: 'failed',
+      message: 'ניתוח הבגד נכשל. ' +
+        (error instanceof Response || error instanceof SyntaxError || error instanceof TypeError
+          ? 'לא ניתן לאמת את ההמלצה או את פריטי הארון שנבחרו.'
+          : detail),
+    };
+  }
   if (!plan) return { status: 'unclear' };
   const { pieces, ...review } = plan;
-  const preview = await jpeg(
-    await renderPortrait(
-      env,
-      [source, ...pieces.map((x) => media + x.image)],
-      purchaseFitting,
-    ),
-  );
+  let preview, failure;
+  try {
+    preview = await jpeg(
+      await renderPortrait(
+        env,
+        [source, ...pieces.map((x) => media + x.image)],
+        purchaseFitting,
+      ),
+    );
+  } catch (error) {
+    failure = styleFailure('fitting', error, 'purchase');
+  }
   await verifyItems(bucket, catalog, [plan]);
+  if (failure) {
+    // Return advice in the owner chat only. Never publish an incomplete review.
+    return {
+      status: 'failed',
+      message: [
+        review.garment + ' · ' + review.verdict,
+        review.summary,
+        review.advice,
+        'יצירת ההדמיה נכשלה. ' + failure,
+      ].join('\n\n'),
+    };
+  }
   const entry = {
     id,
     createdAt: new Date().toISOString(),

@@ -264,7 +264,7 @@ async function acceptUpload(env, u, id, kind, ack) {
         : await runInspiration(env, id, kind, claim.file, finish);
     } catch {
       status = purchase
-        ? 'לא התקבלה תשובה לבדיקת הקנייה. לא תתבצע בדיקה חוזרת אוטומטית.'
+        ? 'אירעה תקלה בעיבוד או בשמירת בדיקת הקנייה. הבדיקה לא תופעל שוב אוטומטית.'
         : 'הפעולה לא הושלמה. בדוק את ההשראות באתר לפני ניסיון נוסף.';
     }
     await changeUploads(bucket, (records) => {
