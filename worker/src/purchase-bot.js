@@ -7,7 +7,7 @@ import {
   downloadGarment,
 } from './telegram.js';
 import { garmentNames } from './review-index.js';
-import { buyReview, reviewGarment, selectReview, purchaseCaption } from './purchases.js';
+import { buyReview, repairPurchase, reviewGarment, selectReview, purchaseCaption } from './purchases.js';
 import { monthlyRequestLimit } from './quota.js';
 import { signTicket, ticketLifetime } from './grants.js';
 
@@ -60,12 +60,40 @@ async function refreshReview(env, u, entry) {
     reply_markup: markup(entry),
   }).catch(() => {});
 }
+function extractionError(error) {
+  if (error.status === 429) return 'מכסת הבקשות החודשית נוצלה.';
+  if (error.status === 424) return 'חילוץ הבגד נכשל. הארון לא השתנה.';
+  if (error.status === 409) return 'הבקשה בטיפול או שהארון השתנה.';
+}
+
+export async function repairGarment(env, u, id, confirmed, ack) {
+  await ack(confirmed ? 'מחלץ את הבגד…' : 'הקנייה כבר נרשמה');
+  try {
+    const status = await repairPurchase(env, id, confirmed);
+    if (status === 'confirm')
+      return say(env, 'בתמונת הפריט בארון מופיע אדם? אפשר להחליף אותה בתמונת הבגד בלבד.', {
+        inline_keyboard: [[button('כן, חלץ את הבגד בתשלום', 'isolate:' + id)]],
+      });
+    if (confirmed) {
+      await telegram(env, 'editMessageText', {
+        chat_id: env.TELEGRAM_CHAT_ID, message_id: Number(u.messageId),
+        text: 'תמונת הבגד עודכנה בארון.', reply_markup: { inline_keyboard: [] },
+      }).catch(() => say(env, 'תמונת הבגד עודכנה בארון.'));
+    }
+  } catch (error) {
+    return say(env, extractionError(error) || (error.status === 404
+      ? 'הפריט כבר לא זמין בארון.' : 'עדכון התמונה לא אושר. בדוק את הארון.'));
+  }
+}
+
 export async function purchaseGarment(env, u, id, kind, ack) {
   await ack('מוסיף לארון…');
   let entry;
   try {
     entry = await buyReview(env, id, kind);
   } catch (error) {
+    const issue = extractionError(error);
+    if (issue) return say(env, issue);
     if (error.status === 422) {
       const buttons = Object.entries(garmentNames).map(([type, label]) =>
         button(label, 'buy:' + id + ':' + type),

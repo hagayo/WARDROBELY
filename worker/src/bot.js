@@ -1,5 +1,5 @@
 import { acceptOccasion, critiqueAction } from './critique-bot.js';
-import { reviewHeart, openReviews, purchaseGarment } from './purchase-bot.js';
+import { reviewHeart, openReviews, purchaseGarment, repairGarment } from './purchase-bot.js';
 import { catalogKey, json, readState, localDate, archiveKey } from './core.js';
 import { itemAction } from './catalog.js';
 import {
@@ -90,7 +90,8 @@ async function action(env, u) {
     const cancelled = await clearPhotoRequest(env, stop[1]);
     return ack(cancelled ? 'בוטל' : 'הבקשה כבר הסתיימה');
   }
-  if (/^bought:[a-f0-9]{24}$/.test(u.data)) return ack('הקנייה כבר נרשמה');
+  const repair = /^(bought|isolate):([a-f0-9]{24})$/.exec(u.data);
+  if (repair) return repairGarment(env, u, repair[2], repair[1] === 'isolate', ack);
   const buy = /^buy:([a-f0-9]{24})(?::([a-z]+))?$/.exec(u.data);
   if (buy) return purchaseGarment(env, u, buy[1], buy[2], ack);
   const heart = /^heart:([a-f0-9]{24}):([01])$/.exec(u.data);

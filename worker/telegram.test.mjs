@@ -160,6 +160,7 @@ const worker = new Miniflare({
         if(data.text.format.name==='purchase_review'){
           if(reviewMode==='quota')return Response.json({error:{code:'insufficient_quota',message:'secret detail'}},{status:429});
           return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
+            wornByPerson:reviewMode==='blazer',
             decision:reviewMode==='buy'?'buy':reviewMode==='undecided'?'consider':'skip',
             reason:reviewMode==='blazer'?'גוון השמנת בהיר מדי ליד הפנים.':reviewMode==='measure'?'כדאי למדוד שוב':'הירוק יוצר ניגוד חזק ליד הפנים.',
             combination:'מתאים למכנסיים הכחולים ולנעליים השחורות.',
@@ -195,6 +196,8 @@ const worker = new Miniflare({
       }
       if (pathname === '/v1/images/edits') {
         edits.push(data);
+        if(data.images.length===1 && reviewMode==='extractionFail')
+          return Response.json({},{status:503});
         if(data.size==='2304x768') return Response.json({data:[{b64_json:comparison.toString('base64')}]});
         if(reviewMode==='fail'&&data.images[1].image_url.startsWith('data:'))return Response.json({},{status:503});
         if (rejectExact && data.images.length === 2)
@@ -1318,6 +1321,79 @@ try {
     assert.equal(await bucket.head(saved.original),null);
     assert.ok(await bucket.head(item.image));
     assert.equal(plans.length,n);
+  });
+  await test('buy: extract worn product once from the original, never from the fitting',async()=>{
+    const key='wardrobe/catalog.json', before=await read(key), cuts=cutouts.length;
+    try {
+      reviewMode='blazer';
+      await cb(await purchaseChoice());
+      const [[,buy]]=photos().at(-1).markup.inline_keyboard;
+      const id=buy.callback_data.split(':')[1], n=edits.length;
+      const row=(await read(reviewIndex)).pending.find(x=>x.id===id);
+      assert.equal(row.wornByPerson,true);
+      const original=Buffer.from(await (await bucket.get(row.original)).arrayBuffer());
+      await cb(buy.callback_data,{actor:'123'});
+      assert.equal(edits.length,n);
+      await Promise.all([cb(buy.callback_data),cb(buy.callback_data)]);
+      await cb(buy.callback_data);
+      assert.equal(edits.length,n+1);
+      assert.equal(edits.at(-1).images.length,1);
+      assert.equal(edits.at(-1).images[0].image_url,'data:image/jpeg;base64,'+original.toString('base64'));
+      assert.equal(cutouts.length,cuts);
+      const catalog=await read(key), item=catalog.items.at(-1);
+      assert.equal(catalog.items.length,before.items.length+1);
+      assert.equal(catalog.purchaseReceipts[id].isolated,true);
+      assert.equal(item.category,'coats');
+      assert.deepEqual(Buffer.from(await (await bucket.get(item.image)).arrayBuffer()),jpg(n+1));
+      assert.deepEqual(Buffer.from(await (await bucket.get(row.original)).arrayBuffer()),original);
+    } finally { reviewMode='skip'; }
+  });
+  await test('buy: online gallery purchase cannot publish the person when extraction fails',async()=>{
+    const key='wardrobe/catalog.json', before=await read(key);
+    try {
+      reviewMode='blazer';
+      await cb(await purchaseChoice());
+      const [[heart,buy]]=photos().at(-1).markup.inline_keyboard;
+      await cb(heart.callback_data);
+      const id=buy.callback_data.split(':')[1];
+      const ticket=await signTicket('reviews.'+(Date.now()+30000),publisher);
+      const endpoint='api/purchases/'+id+'/buy';
+      reviewMode='extractionFail';
+      await post(endpoint,'{}',ticket,424);
+      assert.deepEqual(await read(key),before);
+      reviewMode='skip';
+      const n=edits.length;
+      const saved=await post(endpoint,'{}',ticket);
+      await cb(buy.callback_data);
+      assert.equal(edits.length,n+1);
+      assert.equal((await read(key)).items.at(-1).id,saved.itemId);
+    } finally { reviewMode='skip'; }
+  });
+  await test('repair: explicit person confirmation replaces only the closet photo once',async()=>{
+    const key='wardrobe/catalog.json';
+    const id='bc'.repeat(12), original='purchases/'+id+'/original.jpg';
+    await put(reviewIndex,[{id,original,category:'coats',garment:'בלייזר שמנת',liked:true}]);
+    await bucket.put(original,garmentBytes);
+    await cb('buy:'+id);
+    const before=await read(key), item=before.items.at(-1), n=edits.length;
+    await cb('bought:'+id);
+    const action=sent.at(-1).reply_markup.inline_keyboard[0][0];
+    assert.match(action.text,/בתשלום/);
+    await cb(action.callback_data,{actor:'123'});
+    assert.equal(edits.length,n);
+    await Promise.all([cb(action.callback_data),cb(action.callback_data)]);
+    await cb(action.callback_data);
+    const after=await read(key), next=after.items.at(-1);
+    assert.equal(edits.length,n+1);
+    assert.equal(after.items.length,before.items.length);
+    assert.notEqual(next.image,item.image);
+    assert.deepEqual({...next,image:item.image},item);
+    assert.equal(after.purchaseReceipts[id].itemId,item.id);
+    assert.equal(after.purchaseReceipts[id].purchasedAt,before.purchaseReceipts[id].purchasedAt);
+    assert.equal(await bucket.head(item.image),null);
+    assert.equal((await fetch(new URL(next.image,base))).status,200);
+    assert.deepEqual(Buffer.from(await (await bucket.get(original)).arrayBuffer()),garmentBytes);
+    assert.equal((await publicRows(reviewIndex))[0].original,original);
   });
   await test('Telegram upload: failed foreground service keeps original private and allows retry',async()=>{
     const key='wardrobe/catalog.json';
