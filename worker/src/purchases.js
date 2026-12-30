@@ -249,7 +249,10 @@ async function verifyPurchase(env, source, preview, plan) {
       faceColor: { type: 'string', enum: ['flattering', 'neutral', 'betterShade', 'uncertain'] },
       alternativeShade: string,
     } : {}),
-    reviewMatches: flag, fittingMatches: flag, similarMatches: flag,
+    reviewMatches: flag,
+    productFit: { type: 'string', enum: ['match', 'mismatch', 'uncertain'] },
+    complements: { type: 'string', enum: ['match', 'minor', 'mismatch', 'uncertain'] },
+    similarMatches: flag,
     decision: { type: 'string', enum: Object.keys(decisionNames) },
     reason: string, combination: string, similarName: string,
   };
@@ -272,11 +275,27 @@ async function verifyPurchase(env, source, preview, plan) {
       },
     } },
   }, 30000);
-  if (response.status && response.status !== 'completed') return false;
-  const answer = response.output.find(x => x.type === 'message')
-    ?.content.find(x => x.type === 'output_text');
+  const stop = (code, message) => {
+    console.warn('purchase-verification', code);
+    return { status: 'failed', message };
+  };
+  if (response.status && response.status !== 'completed')
+    return stop('incomplete', 'שירות האימות לא השלים את הבדיקה. לא נשמרה תוצאה.');
+  const content = response.output?.find(x => x.type === 'message')?.content;
+  const answer = content?.find(x => x.type === 'output_text');
+  if (!answer?.text)
+    return stop('no_answer', 'שירות האימות לא החזיר תשובה. לא נשמרה תוצאה.');
   const check = JSON.parse(answer.text);
-  if (check.reviewMatches !== true || (preview && check.fittingMatches !== true)) return false;
+  if (check.reviewMatches !== true)
+    return stop('product_identification', 'זיהוי הבגד לא תאם לתמונה המקורית. ההמלצה וההדמיה לא נשמרו.');
+  let withheld;
+  if (preview && check.productFit !== 'match') {
+    console.warn('purchase-verification', 'product_fit');
+    withheld = 'ההדמיה הוסתרה כי לא ניתן היה לאמת את הבגד שבה.';
+  } else if (preview && !['match', 'minor'].includes(check.complements)) {
+    console.warn('purchase-verification', 'complements');
+    withheld = 'ההדמיה הוסתרה כי לא ניתן היה לאמת את פריטי הארון שבה.';
+  }
   requireValid(Object.hasOwn(decisionNames, check.decision) &&
     concise(check.reason, 80) && concise(check.combination, 90) &&
     typeof check.similarMatches === 'boolean' &&
@@ -291,11 +310,12 @@ async function verifyPurchase(env, source, preview, plan) {
   const overlap = check.similarMatches
     ? 'כבר יש לך פריט דומה - ' + check.similarName
     : 'לא נמצא פריט דומה בארון הזמין.';
-  return {
+  const review = {
     garment, category, verdict: decisionNames[check.decision],
     summary: check.reason,
     advice: [check.reason, check.combination, overlap, alternative].filter(Boolean).join('\n'),
   };
+  return { status: 'verified', review, withheld };
 }
 
 // A direct save only writes a sanitized original. No fitting, quota or Images binding.
@@ -343,7 +363,7 @@ export async function reviewGarment(env, id, file) {
   }
   if (!plan) return { status: 'unclear' };
   const { pieces } = plan;
-  let review;
+  let review, withheld;
   let preview, failure;
   try {
     preview = await jpeg(
@@ -361,23 +381,23 @@ export async function reviewGarment(env, id, file) {
     failure = styleFailure('fitting', error, 'purchase');
   }
   try {
-    review = await verifyPurchase(env, source, preview, plan);
-    if (!review)
-      return { status: 'failed', message: 'לא הצלחתי לוודא שהתוצאה תואמת לבגד ששלחת. נסה צילום ממוקד של הפריט.' };
+    const result = await verifyPurchase(env, source, preview, plan);
+    if (result.status === 'failed') return result;
+    ({ review, withheld } = result);
   } catch (error) {
     return { status: 'failed', message: 'אימות התוצאה מול התמונה נכשל. ' +
       styleFailure('verification', error, 'purchase') };
   }
   // A changed closet can invalidate even a negative similarity finding.
   requireValid((await bucket.head(catalogKey))?.etag === catalog.etag, 409);
-  if (failure) {
+  if (failure || withheld) {
     // Return advice in the owner chat only. Never publish an incomplete review.
     return {
       status: 'failed',
       message: [
         review.verdict + ' · ' + review.garment,
         review.advice,
-        'יצירת ההדמיה נכשלה. ' + failure,
+        withheld || 'יצירת ההדמיה נכשלה. ' + failure,
       ].join('\n\n'),
     };
   }
