@@ -1,3 +1,4 @@
+import { extractPurchase, withPhotoLease, purchasedItem, replacePurchasePhoto } from './purchase-photo.js';
 import { styleFailure } from './style-errors.js';
 import { styleHints } from './style-store.js';
 import { applyPersonalStyle } from './prompts/personal-style.js';
@@ -113,18 +114,37 @@ export async function buyReview(env, id, kind) {
   const source = new File([await original.arrayBuffer()], 'original.jpg', {
     type: 'image/jpeg',
   });
-  const file = await cleanItemPhoto(env.WARDROBE_IMAGES, source);
-  const receipt = await addItem(
-    bucket,
-    category,
-    entry.tryon ? entry.garment : garmentNames[category],
-    file,
-    {
-      purchaseId: id,
-    },
-  );
-  return { ...current, category, ...receipt };
+  const description = entry.tryon ? entry.garment : garmentNames[category];
+  const commit = async (file, isolated = false) => {
+    const receipt = await addItem(bucket, category, description, file, { purchaseId: id, isolated });
+    return { ...current, category, ...receipt };
+  };
+  if (entry.wornByPerson !== true)
+    return commit(await cleanItemPhoto(env.WARDROBE_IMAGES, source));
+  return withPhotoLease(bucket, id, async catalog => {
+    const latest = describeReview(entry, catalog);
+    if (latest.itemId) return latest;
+    return commit(await extractPurchase(env, source, category, description), true);
+  });
 }
+
+export async function repairPurchase(env, id, confirmed) {
+  const bucket = env.WARDROBE_BUCKET;
+  return withPhotoLease(bucket, id, async catalog => {
+    const { receipt, item } = purchasedItem(catalog, id);
+    if (receipt.isolated) return 'done';
+    if (!confirmed) return 'confirm';
+    const entry = (await readReviews(bucket)).rows.find(x => x.id === id);
+    const original = entry?.original === pathFor(id, 'original') && await bucket.get(entry.original);
+    const source = original || await bucket.get(item.image);
+    requireValid(source, 404);
+    const file = new File([await source.arrayBuffer()], 'source.jpg', { type: 'image/jpeg' });
+    const photo = await extractPurchase(env, file, receipt.category, item.description);
+    await replacePurchasePhoto(bucket, id, item, photo);
+    return 'updated';
+  });
+}
+
 export async function publicReviews(bucket, key) {
   const rows = (await readReviews(bucket)).rows
     .filter((row) => row.liked === true)
@@ -148,6 +168,7 @@ export async function publicReviews(bucket, key) {
 
 const string = { type: 'string' };
 const fields = {
+  wornByPerson: { type: 'boolean' },
   category: { type: 'string', enum: [...garmentKinds, 'unclear'] },
   garment: string,
   similarId: string,
@@ -249,6 +270,7 @@ function concise(value, max) {
 function purchaseReview(plan, similar) {
   const { garment, category, decision, reason, combination, similarName, alternativeShade } = plan;
   const review = { garment, category };
+  if (typeof plan.wornByPerson === 'boolean') review.wornByPerson = plan.wornByPerson;
   // Missing or unusable copy must not block a fitting with valid item references.
   if (!Object.hasOwn(decisionNames, decision) || !concise(reason, 80)) return review;
   const lines = [reason];

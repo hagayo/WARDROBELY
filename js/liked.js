@@ -154,7 +154,7 @@ const likedGallery = (() => {
             },
             body: JSON.stringify({ category }),
             redirect: 'error',
-            signal: AbortSignal.timeout(60000),
+            signal: AbortSignal.timeout(row.wornByPerson ? 210000 : 60000),
           },
         );
         if (response.status === 401) {
@@ -174,6 +174,14 @@ const likedGallery = (() => {
         }
         if (response.status === 404) {
           notice.textContent = 'הצילום כבר לא זמין.';
+          return;
+        }
+        if ([409,424,429].includes(response.status)) {
+          notice.textContent = {
+            409: 'הבקשה בטיפול או שהארון השתנה.',
+            424: 'חילוץ הבגד נכשל. הארון לא השתנה.',
+            429: 'מכסת הבקשות החודשית נוצלה.',
+          }[response.status];
           return;
         }
         if (response.status === 502) {

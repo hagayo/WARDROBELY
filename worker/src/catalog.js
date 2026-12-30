@@ -33,7 +33,7 @@ async function addItem(
   kind,
   description,
   file,
-  { uploadId, grant, purchaseId, matchesSnapshot } = {},
+  { uploadId, grant, purchaseId, isolated, matchesSnapshot } = {},
 ) {
   const category = kind === 'shorts' ? 'pants' : kind;
   requireValid(categories.has(category));
@@ -134,6 +134,7 @@ async function addItem(
     if (purchaseId)
       catalog.purchaseReceipts[purchaseId] = {
         itemId: pending.id,
+        ...(isolated ? { isolated: true } : {}),
         category: kind,
         purchasedAt: new Date().toISOString(),
       };
