@@ -143,7 +143,13 @@ const worker = new Miniflare({
         if(data.text.format.name==='purchase_verification'){
           verifications.push(data);
           if(reviewMode==='verifyFail')return Response.json({},{status:503});
-          const check={reviewMatches:reviewMode!=='wrongText',fittingMatches:reviewMode!=='wrongPhoto'};
+          const check={
+            reviewMatches:reviewMode!=='wrongText',fittingMatches:reviewMode!=='wrongPhoto',
+            decision:reviewMode==='buy'?'buy':reviewMode==='undecided'?'consider':'skip',
+            reason:reviewMode==='measure'?'כדאי למדוד שוב':'הירוק יוצר ניגוד חזק ליד הפנים.',
+            combination:'מתאים למכנסיים הכחולים ולנעליים השחורות.',
+            similarMatches:reviewMode==='similar',similarName:reviewMode==='similar'?'סוודר זית':''
+          };
           return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify(check)}]}]});
         }
         plans.push(data);
@@ -153,7 +159,9 @@ const worker = new Miniflare({
         if(data.text.format.name==='purchase_review'){
           if(reviewMode==='quota')return Response.json({error:{code:'insufficient_quota',message:'secret detail'}},{status:429});
           return Response.json({output:[{type:'message',content:[{type:'output_text',text:JSON.stringify({
-            decision:reviewMode==='unclear'?'unclear':'skip',category:'sweaters',garment:'סוודר ירוק',summary:'דומה לסוודר שכבר יש לך',advice:'אפשר לשלב אותו עם המכנסיים הכחולים.',items:reviewMode==='invalid'?['shirt-2']:reviewMode==='duplicate'?['pants-1','pants-1','shoes-1']:['pants-1','shoes-1']
+            category:reviewMode==='unclear'?'unclear':'sweaters',garment:'סוודר ירוק',
+            similarId:reviewMode==='similar'?'sweater-1':reviewMode==='invented'?'absent':'',
+            items:reviewMode==='invalid'?['shirt-2']:reviewMode==='duplicate'?['pants-1','pants-1','shoes-1']:['pants-1','shoes-1']
           })}]}]});
         }
         const match = data.input[0].content.some((x) =>
@@ -637,12 +645,16 @@ try {
     assert.equal(plans.length,p+1);
     assert.equal(edits.length,n+1);
     assert.equal(edits.at(-1).n,1);
-    assert.equal(edits.at(-1).images.length,2);
+    assert.equal(edits.at(-1).images.length,4);
     const source=edits.at(-1).images[1].image_url;
     const urls=req=>req.input[0].content.filter(x=>x.type==='input_image').map(x=>x.image_url);
-    assert.deepEqual(urls(plans.at(-1)),[source,edits.at(-1).images[0].image_url]);
+    const wearer=edits.at(-1).images[0].image_url;
+    const wardrobe=before.items.filter(x=>x.available).map(x=>new URL('/'+x.image,wearer).href);
+    assert.deepEqual(urls(plans.at(-1)),[source,wearer,...wardrobe]);
+    const selected=edits.at(-1).images.slice(2).map(x=>x.image_url);
+    assert.deepEqual(selected,wardrobe.filter(x=>/pants-1|shoes-1/.test(x)));
     assert.match(edits.at(-1).prompt,/סוודר ירוק/);
-    assert.deepEqual(urls(verifications.at(-1)),[source,'data:image/jpeg;base64,'+jpg(edits.length).toString('base64')]);
+    assert.deepEqual(urls(verifications.at(-1)),[source,'data:image/jpeg;base64,'+jpg(edits.length).toString('base64'),wearer,...selected]);
     assert.match(edits.at(-1).images[1].image_url,/^data:image\/jpeg;base64,/);
     assert.ok(!JSON.stringify(plans.at(-1)).includes('private caption'));
     assert.deepEqual(await publicRows(reviewIndex), []);
@@ -650,13 +662,13 @@ try {
     assert.equal(state.version, 2);
     assert.deepEqual(state.favorites, []);
     const [row] = state.pending;
-    assert.equal(row.verdict,'הייתי מוותר');
+    assert.equal(row.verdict,'לא כדאי לקנות');
     assert.equal(row.liked,false);
     for(const k of [row.original,row.tryon])assert.equal((await fetch(new URL(k,base))).status,404);
     assert.deepEqual(await read('wardrobe/catalog.json'),before);
     assert.deepEqual(await read('archive/index.json'),archive);
     const photo=photos().at(-1);
-    assert.ok(photo.caption.includes(row.advice));
+    assert.equal(photo.caption,'לא כדאי לקנות · סוודר ירוק\n\nהירוק יוצר ניגוד חזק ליד הפנים.\nמתאים למכנסיים הכחולים ולנעליים השחורות.\nלא נמצא פריט דומה בארון הזמין.');
     assert.deepEqual(photo.markup.inline_keyboard.flat().map(x=>x.text), ['❤️ אהבתי','🛍️ קניתי']);
     const [[heart,buy]]=photo.markup.inline_keyboard;
     assert.equal(buy.callback_data,'buy:'+row.id);
@@ -685,7 +697,7 @@ try {
       ['unclear', /לא זיהיתי/],
       ['invalid', /לא ניתן לאמת/],
       ['quota', /מכסת החשבון/],
-      ['fail', /הייתי מוותר.*יצירת ההדמיה נכשלה.*503/s],
+      ['fail', /לא כדאי לקנות.*יצירת ההדמיה נכשלה.*503/s],
     ]) {
       reviewMode=mode;
       const requests=plans.length;
@@ -711,13 +723,39 @@ try {
     assert.equal(photos().length,count);
     assert.deepEqual(await read(reviewIndex),before);
   });
+  await test('purchase: buyer verdict, real closet alternative and rejection of uncertain or invented answers',async()=>{
+    const catalog=await read('wardrobe/catalog.json');
+    const sweater={id:'sweater-1',category:'sweaters',available:true,image:'wardrobe/sweaters/olive.jpg'};
+    await put('wardrobe/catalog.json',{...catalog,items:[...catalog.items,sweater]});
+    try {
+      reviewMode='similar';
+      await cb(await purchaseChoice());
+      assert.match(photos().at(-1).caption,/כבר יש לך פריט דומה - סוודר זית/);
+      assert.ok(verifications.at(-1).input[0].content.some(x=>x.image_url?.endsWith(sweater.image)));
+      assert.ok(!edits.at(-1).images.some(x=>x.image_url.endsWith(sweater.image)));
+      reviewMode='buy';
+      await cb(await purchaseChoice());
+      assert.match(photos().at(-1).caption,/^כדאי לקנות · סוודר ירוק/);
+      const n=photos().length, before=await read(reviewIndex);
+      for(const mode of ['invented','undecided','measure']){
+        reviewMode=mode;
+        await cb(await purchaseChoice());
+        assert.doesNotMatch(sent.at(-1).text,/למדוד/);
+      }
+      assert.equal(photos().length,n);
+      assert.deepEqual(await read(reviewIndex),before);
+    } finally {
+      reviewMode='skip';
+      await put('wardrobe/catalog.json',catalog);
+    }
+  });
   await test('purchase: duplicate complements do not discard a valid recommendation',async()=>{
     reviewMode='duplicate';
     const n=edits.length;
     await cb(await purchaseChoice());
     reviewMode='skip';
     assert.equal(edits.length,n+1);
-    assert.equal(edits.at(-1).images.length,2);
+    assert.equal(edits.at(-1).images.length,4);
     assert.deepEqual(await publicRows(reviewIndex),[]);
   });
   await test('button first: save original once, open gallery and consume no quota', async () => {
