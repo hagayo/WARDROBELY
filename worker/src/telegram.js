@@ -74,12 +74,15 @@ const telegramPhotoMaxBytes = 10000000;
 async function sendImage(env, key, caption, markup) {
   const file = await env.WARDROBE_BUCKET.get(key);
   if (!file) throw Error('Image missing');
+  return sendJpeg(env, await file.arrayBuffer(), caption, markup);
+}
+export async function sendJpeg(env, bytes, caption, markup) {
   const data = new FormData();
   data.set('chat_id', env.TELEGRAM_CHAT_ID);
-  const document = file.size > telegramPhotoMaxBytes;
+  const document = bytes.byteLength > telegramPhotoMaxBytes;
   data.set(
     document ? 'document' : 'photo',
-    new Blob([await file.arrayBuffer()], { type: 'image/jpeg' }),
+    new Blob([bytes], { type: 'image/jpeg' }),
     'wardrobely.jpg',
   );
   data.set('caption', caption);

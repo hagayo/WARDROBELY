@@ -2,12 +2,12 @@ import {
   site,
   button,
   telegram,
-  sendImage,
+  sendJpeg,
   say,
   downloadGarment,
 } from './telegram.js';
 import { garmentNames } from './review-index.js';
-import { buyReview, reviewGarment, selectReview } from './purchases.js';
+import { buyReview, reviewGarment, selectReview, purchaseCaption } from './purchases.js';
 import { monthlyRequestLimit } from './quota.js';
 import { signTicket, ticketLifetime } from './grants.js';
 
@@ -96,35 +96,22 @@ export async function checkPurchase(env, id, file, finish) {
   }
   const result = await reviewGarment(env, id, photo);
   if (result.status === 'failed') return result.message;
-  if (result.status !== 'saved')
+  if (!result.preview)
     return {
       limit: 'הגעת למכסה של ' + monthlyRequestLimit + ' בקשות החודש',
       duplicate: 'הבקשה כבר טופלה. לא בוצעה בדיקה נוספת.',
       unavailable: 'חסרה תמונת גוף או הגדרה ליצירת הדמיות.',
       unclear: 'לא זיהיתי פריט אחד ברור. שלח צילום ממוקד של הבגד.',
     }[result.status];
-  const { entry } = result;
+  const { entry, preview } = result;
+  const saved = result.status === 'saved';
+  const buttons = saved ? markup(entry) : { inline_keyboard: [] };
+  const caption = purchaseCaption(entry);
   try {
-    await sendImage(
-      env,
-      entry.tryon,
-      [entry.verdict + ' · ' + entry.garment, entry.advice].join(
-        '\n\n',
-      ),
-      markup(entry),
-    );
-    return '״אהבתי״ ישמור את הפריט באתר הציבורי.';
+    await sendJpeg(env, preview.data, caption, buttons);
+    return saved ? '״אהבתי״ ישמור את הפריט באתר הציבורי.' : 'ההדמיה נשלחה. השמירה לא אושרה.';
   } catch {
-    await say(
-      env,
-      [
-        entry.garment,
-        entry.verdict,
-        entry.advice,
-        'שליחת ההדמיה נכשלה.',
-      ].join('\n'),
-      markup(entry),
-    );
+    await say(env, caption + '\nשליחת ההדמיה נכשלה.', buttons);
     return 'הבדיקה הסתיימה ללא שליחת ההדמיה.';
   }
 }
