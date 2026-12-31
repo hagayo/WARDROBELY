@@ -1,5 +1,5 @@
 import { libraryLimit } from '../config/limits.js';
-import { createImage } from './state.js';
+import { writeJson, createImage } from './state.js';
 import { jpeg } from '../services/jpeg.js';
 import { requireValid } from '../shared/http.js';
 
@@ -25,10 +25,7 @@ async function saveLibraryPhoto(bucket, kind, inspirationId, file) {
     if (rows.some((row) => row.image === image)) return image;
     const next = [entry, ...rows];
     const expired = next.splice(libraryLimit);
-    const saved = await bucket.put(libraryIndex(kind), JSON.stringify(next), {
-      onlyIf: etag ? { etagMatches: etag } : { etagDoesNotMatch: '*' },
-      httpMetadata: { contentType: 'application/json' },
-    });
+    const saved = await writeJson(bucket, libraryIndex(kind), next, etag);
     if (!saved) continue;
     const keys = expired
       .map((row) => row.image)

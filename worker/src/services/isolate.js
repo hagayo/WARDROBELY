@@ -1,33 +1,16 @@
-import {
-  imageModel,
-  imageQuality,
-  imageTimeoutMs,
-  outputCompression,
-  outputFormat,
-} from '../config/models.js';
-import { openai } from '../integrations/openai.js';
+import { jpeg } from './jpeg.js';
+import { requireValid } from '../shared/http.js';
+import { editImage } from './vision.js';
 import { isolateClothes } from '../prompts/selfies.js';
 import { garmentFile } from './garment-file.js';
 import { imageBytes } from './image-data.js';
 
-export async function isolate(env, sourceUrl, piece) {
-  const result = await openai(
-    env,
-    'images/edits',
-    {
-      model: imageModel,
-      images: [{ image_url: sourceUrl }],
-      size: ['pants', 'coats'].includes(piece.category)
-        ? '1024x1536'
-        : '1024x1024',
-      quality: imageQuality,
-      output_format: outputFormat,
-      output_compression: outputCompression,
-      n: 1,
-      prompt: isolateClothes(piece),
-    },
-    imageTimeoutMs,
-  );
+export async function isolate(env, sourceUrl, piece, originalHash) {
+  const size = ['pants', 'coats'].includes(piece.category) ? '1024x1536' : '1024x1024';
+  const result = await editImage(env, [sourceUrl], isolateClothes(piece), size);
   // Reuse the upload parser and strip metadata before private review.
-  return garmentFile(imageBytes(result));
+  const file = garmentFile(imageBytes(result));
+  const { hash } = await jpeg(file);
+  requireValid(hash !== originalHash);
+  return { file, hash };
 }

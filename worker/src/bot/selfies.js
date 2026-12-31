@@ -1,18 +1,16 @@
-import { say } from './messages.js';
+import { hashText } from '../shared/values.js';
+import { conversation, say } from './messages.js';
 import { menu, message, selfieCloset } from './selfie-menu.js';
-import { uploadLedger } from './state.js';
+import { claimUpload, changeUploads } from './state.js';
 import { catalogKey } from '../domain/wardrobe.js';
 import { render, save, scan } from '../features/selfies/import.js';
-import { hash, snapshot, take } from '../features/selfies/selection.js';
-import { downloadGarment, telegram } from '../integrations/telegram.js';
-import { changeRecords, readState } from '../repositories/state.js';
+import { snapshot, take } from '../features/selfies/selection.js';
+import { downloadGarment, sendMedia } from '../integrations/telegram.js';
+import { readState } from '../repositories/state.js';
 
 async function sendPreview(env, file, row, piece) {
-  const form = new FormData();
-  form.set('chat_id', env.TELEGRAM_CHAT_ID);
-  form.set('document', file, 'item.jpg');
-  form.set('caption', row.pieces.indexOf(piece) + 1 + '. ' + piece.description);
-  const sent = await telegram(env, 'sendDocument', form);
+  const caption = row.pieces.indexOf(piece) + 1 + '. ' + piece.description;
+  const sent = await sendMedia(env, file, 'item.jpg', caption, { asFile: true });
   return sent?.document?.file_id;
 }
 
@@ -26,17 +24,13 @@ export async function selfieAction(env, u, ack) {
   if (!match) return ack('פעולה לא תקינה');
   const [, id, revision, op] = match;
   const bucket = env.WARDROBE_BUCKET;
-  const row = await changeRecords(bucket, uploadLedger, (records) =>
-    take(records, id, Number(revision), op),
+  const row = await claimUpload(bucket, id, ack,
+    (_, records) => take(records, id, Number(revision), op),
+    'הבחירה השתנתה, בטיפול או פגה',
   );
-  if (!row) return ack('הבחירה השתנתה, בטיפול או פגה');
-  await ack();
-  const edit = (payload) =>
-    telegram(env, 'editMessageText', {
-      chat_id: env.TELEGRAM_CHAT_ID,
-      message_id: Number(u.messageId),
-      ...payload,
-    }).catch(() => say(env, payload.text, payload.reply_markup));
+  if (!row) return;
+  const channelMessage = conversation(env, u.messageId);
+  const edit = payload => channelMessage.edit(payload.text, payload.reply_markup);
   if (row.cancelled) return edit(message('הפעולה בוטלה'));
   let result;
   const paid = op === 'scan' || op === 'render';
@@ -48,7 +42,7 @@ export async function selfieAction(env, u, ack) {
       result = await scan(env, id, row, channel);
     } else {
       const refs = await Promise.all(
-        row.pieces.map((_, i) => hash('retry:selfie:' + id + ':' + i)),
+        row.pieces.map((_, i) => hashText('retry:selfie:' + id + ':' + i)),
       );
       const guard = async (items) =>
         (await snapshot(items, refs)) === row.snapshot;
@@ -71,7 +65,7 @@ export async function selfieAction(env, u, ack) {
   const active = result.reply_markup.inline_keyboard
     .flat()
     .some((b) => b.callback_data);
-  const current = await changeRecords(bucket, uploadLedger, (records) => {
+  const current = await changeUploads(bucket, (records) => {
     if (records[id]?.revision !== row.revision || !records[id].working)
       return null;
     records[id] = active

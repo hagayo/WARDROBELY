@@ -1,12 +1,11 @@
 import { button, site } from './menu.js';
 import { say } from './messages.js';
 import { gallery } from './purchases.js';
-import { uploadLedger } from './state.js';
+import { changeUploads } from './state.js';
 import { uploadMenu } from './upload-menu.js';
 import { itemBytes } from '../config/limits.js';
 import { telegram } from '../integrations/telegram.js';
-import { changeRecords } from '../repositories/state.js';
-import { digest, localDate } from '../shared/values.js';
+import { hashText, localDate } from '../shared/values.js';
 
 // Only the private owner can reach this flow. Keep references out of the public
 // catalog, and wait for an explicit category choice before downloading a file.
@@ -14,9 +13,7 @@ const uploadHint =
   'שלח תמונה של פריט, לוק שלם או תמונת השראה. לשמירת הרזולוציה המקורית שלח קובץ JPG עד 12MB.';
 const uploadChoiceMs = 24 * 60 * 60 * 1000;
 
-// Use the same conditional writes for the two private Telegram records.
-const changeUploads = (bucket, apply) =>
-  changeRecords(bucket, uploadLedger, apply);
+
 // One verified private owner per Worker. Consume the intent atomically with
 // the next valid photo. Receiving a photo never launches paid work.
 export async function requestPhoto(env, mode, update) {
@@ -85,9 +82,7 @@ async function offerUpload(env, u) {
       return say(env, 'הקובץ גדול מ־12MB.');
   }
   const id = (
-    await digest(
-      new TextEncoder().encode('garment:' + u.sourceMessage + ':' + u.update),
-    )
+    await hashText('garment:' + u.sourceMessage + ':' + u.update)
   ).slice(0, 24);
   const fresh = await changeUploads(env.WARDROBE_BUCKET, (records, now) => {
     if (records[id]) return null;
@@ -130,4 +125,4 @@ async function offerUpload(env, u) {
   }
 }
 
-export { offerUpload, changeUploads };
+export { offerUpload };

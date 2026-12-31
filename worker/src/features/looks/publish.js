@@ -3,7 +3,7 @@ import { expireLooks } from '../../repositories/retention.js';
 import { createImage, readState, saveState } from '../../repositories/state.js';
 import { jpeg } from '../../services/jpeg.js';
 import { json, requireValid } from '../../shared/http.js';
-import { digest, localDate, shortText } from '../../shared/values.js';
+import { hashText, localDate, shortText } from '../../shared/values.js';
 
 async function publishLooks(form, env, allowedBatch, inspirationId, deliveryChannel) {
   const bucket = env.WARDROBE_BUCKET;
@@ -48,9 +48,7 @@ async function publishLooks(form, env, allowedBatch, inspirationId, deliveryChan
   }
   // Reserve the entire batch before any uploads. Only an identical retry may resume it.
   const reservation = 'internal/' + batch + '.json';
-  const signature = await digest(
-    new TextEncoder().encode(JSON.stringify(entry)),
-  );
+  const signature = await hashText(JSON.stringify(entry));
   const claimed = await bucket.put(reservation, signature, {
     onlyIf: { etagDoesNotMatch: '*' },
   });

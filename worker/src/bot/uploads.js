@@ -1,11 +1,11 @@
 import { allocateBatch } from '../services/grants.js';
-import { say } from './messages.js';
-import { changeUploads } from './photo-request.js';
+import { conversation, say } from './messages.js';
+import { changeUploads, claimUpload } from './state.js';
 import { checkPurchase, gallery } from './purchases.js';
 import { uploadMenu } from './upload-menu.js';
 import { runInspiration } from '../features/inspirations/run.js';
-import { publish } from './publish.js';
-import { downloadGarment, sendImage, telegram } from '../integrations/telegram.js';
+import { publishOutfits as publish } from './publish.js';
+import { downloadGarment, sendImage } from '../integrations/telegram.js';
 import { addItem } from '../repositories/catalog.js';
 import { saveFavorite } from '../repositories/purchases.js';
 import { garmentNames } from '../repositories/review-index.js';
@@ -13,6 +13,16 @@ import { cleanItemPhoto } from '../services/item-photo.js';
 import { localDate } from '../shared/values.js';
 
 const uploadLeaseMs = 2 * 60 * 1000;
+
+function releaseUpload(bucket, id, busy, retry = false) {
+  return changeUploads(bucket, records => {
+    const row = records[id];
+    if (row?.busy !== busy) return null;
+    if (retry) delete row.busy;
+    else records[id] = { expires: row.expires };
+    return true;
+  });
+}
 
 async function acceptUpload(env, u, id, kind, ack) {
   // Legacy buttons may only open the new menu, never start a paid check.
@@ -32,8 +42,7 @@ async function acceptUpload(env, u, id, kind, ack) {
   )
     return ack('קטגוריה לא מוכרת');
   const bucket = env.WARDROBE_BUCKET;
-  const claim = await changeUploads(bucket, (records, now) => {
-    const row = records[id];
+  const claim = await claimUpload(bucket, id, ack, (row, records, now) => {
     if (
       !row?.file ||
       row.mode === 'selfie' ||
@@ -57,22 +66,13 @@ async function acceptUpload(env, u, id, kind, ack) {
     if (!itemOnly && (row.mode ?? 'mine') !== required) return null;
     row.busy = now + (inspired || purchase ? 6 * 60000 : uploadLeaseMs);
     return { file: row.file, date: row.date || localDate(), busy: row.busy };
-  });
-  if (!claim) return ack('הבקשה כבר טופלה, בטיפול או פגה');
-  await ack();
-  const finish = (text, reply_markup = { inline_keyboard: [] }) =>
-    telegram(env, 'editMessageText', {
-      chat_id: env.TELEGRAM_CHAT_ID,
-      message_id: Number(u.messageId),
-      text,
-      reply_markup,
-    }).catch(() => say(env, text, reply_markup));
-  if (claim.navigate)
-    return telegram(env, 'editMessageText', {
-      chat_id: env.TELEGRAM_CHAT_ID,
-      message_id: Number(u.messageId),
-      ...uploadMenu(id, claim.navigate),
-    });
+  }, 'הבקשה כבר טופלה, בטיפול או פגה');
+  if (!claim) return;
+  const { edit: finish, update } = conversation(env, u.messageId);
+  if (claim.navigate) {
+    const { text, reply_markup } = uploadMenu(id, claim.navigate);
+    return update(text, reply_markup);
+  }
   if (claim.cancelled) return finish('ההוספה בוטלה');
   if (inspired || purchase) {
     let status;
@@ -89,11 +89,7 @@ async function acceptUpload(env, u, id, kind, ack) {
         ? 'אירעה תקלה בעיבוד או בשמירת בדיקת הקנייה. הבדיקה לא תופעל שוב אוטומטית.'
         : 'הפעולה לא הושלמה. בדוק את ההשראות באתר לפני ניסיון נוסף.';
     }
-    await changeUploads(bucket, (records) => {
-      if (records[id]?.busy !== claim.busy) return null;
-      records[id] = { expires: records[id].expires };
-      return true;
-    });
+    await releaseUpload(bucket, id, claim.busy);
     return finish(status);
   }
   try {
@@ -107,18 +103,7 @@ async function acceptUpload(env, u, id, kind, ack) {
         claim.date,
         'uploaded-look-' + id,
       );
-      const form = new FormData();
-      form.set('image', file);
-      form.set('label', 'הלוק שלי');
-      // Retry the same batch if another upload committed the archive first.
-      for (let attempt = 0; ; attempt++) {
-        try {
-          await publish(form, env, batch);
-          break;
-        } catch (e) {
-          if (e.status !== 409 || attempt >= 2) throw e;
-        }
-      }
+      await publish(env, batch, [{ image: file, label: 'הלוק שלי' }]);
     } else {
       const cleaned = await cleanItemPhoto(env.WARDROBE_IMAGES, file);
       await addItem(bucket, kind, garmentNames[kind], cleaned, {
@@ -127,13 +112,7 @@ async function acceptUpload(env, u, id, kind, ack) {
     }
   } catch (error) {
     const invalid = error.status === 413 || error.status === 415;
-    await changeUploads(bucket, (records) => {
-      const row = records[id];
-      if (row?.busy !== claim.busy) return null;
-      if (invalid) records[id] = { expires: row.expires };
-      else delete row.busy;
-      return true;
-    });
+    await releaseUpload(bucket, id, claim.busy, !invalid);
     if (
       !save &&
       kind !== 'look' &&
@@ -154,11 +133,7 @@ async function acceptUpload(env, u, id, kind, ack) {
         : 'השמירה לא אומתה. בדוק את הארון לפני ניסיון חוזר.',
     );
   }
-  await changeUploads(bucket, (records) => {
-    if (records[id]?.busy !== claim.busy) return null;
-    records[id] = { expires: records[id].expires };
-    return true;
-  });
+  await releaseUpload(bucket, id, claim.busy);
   if (save)
     return finish('נשמר ב״בגדים שאהבתי״ ✓', {
       inline_keyboard: [[await gallery(env)]],

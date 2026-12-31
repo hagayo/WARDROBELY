@@ -13,3 +13,5 @@ function localDate() {
 }
 
 export { shortText, digest, localDate };
+
+export const hashText = text => digest(new TextEncoder().encode(text));

@@ -1,6 +1,6 @@
 import { telegramPhotoMaxBytes } from '../config/limits.js';
 import { button } from './menu.js';
-import { say } from './messages.js';
+import { conversation, say } from './messages.js';
 import { archiveKey, imageKey, validateBatch } from '../domain/wardrobe.js';
 import { sendImage, telegram } from '../integrations/telegram.js';
 import { changeRecords, readState, updateList } from '../repositories/state.js';
@@ -226,11 +226,7 @@ async function feedback(env, message, batch, n, score, ack, album = false) {
   );
   await Promise.all(
     [...edits].map(([message_id, reply_markup]) =>
-      telegram(env, 'editMessageReplyMarkup', {
-        chat_id: env.TELEGRAM_CHAT_ID,
-        message_id,
-        reply_markup,
-      }).catch(() => {}),
+      conversation(env, message_id).buttons(reply_markup).catch(() => {}),
     ),
   );
 }

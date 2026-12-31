@@ -5,9 +5,9 @@ import { catalogKey } from '../../domain/wardrobe.js';
 import { renderOutfit, style } from '../looks/styling.js';
 import { saveLibraryPhoto } from '../../repositories/inspirations.js';
 import { readState } from '../../repositories/state.js';
-import { availableItems, verifyItems } from '../../repositories/wardrobe.js';
+import { availableItems, canBuildLook, verifyItems } from '../../repositories/wardrobe.js';
 import { claimPaid } from '../../services/quota.js';
-import { digest, localDate } from '../../shared/values.js';
+import { hashText, localDate } from '../../shared/values.js';
 
 async function exactVersion(env, id, reference, sendImage) {
   const photo = await renderOutfit(env, null, reference);
@@ -24,10 +24,7 @@ async function similarVersion(env, id, reference, date, publish) {
   const bucket = env.WARDROBE_BUCKET;
   const catalog = await readState(bucket, catalogKey);
   const items = availableItems(catalog);
-  if (
-    !items.some((x) => x.category === 'pants') ||
-    !items.some((x) => ['shirts', 'sweaters'].includes(x.category))
-  )
+  if (!canBuildLook(items))
     return 'חסרים פריטים זמינים בארון';
   const plan = await style(env, items, 'התאמה לתמונת השראה', {}, reference);
   if (!plan) return 'לא נמצאה התאמה מספקת בארון';
@@ -35,20 +32,10 @@ async function similarVersion(env, id, reference, date, publish) {
   await verifyItems(bucket, catalog, plan);
   const photo = await renderOutfit(env, look);
   const batch = await allocateBatch(bucket, date, id);
-  const form = new FormData();
-  form.set('image', photo);
-  form.set('label', look.label);
-  for (let attempt = 0; ; attempt++) {
-    try {
-      const result = await publish(form, env, batch, id);
-      return result.status === 201 &&
-        result.headers.get('X-Telegram-Delivery') !== '1/1'
-        ? 'הלוק מהארון נשמר. השליחה לטלגרם נכשלה'
-        : 'הלוק מהארון נשמר לפי תאריך';
-    } catch (error) {
-      if (error.status !== 409 || attempt >= 2) throw error;
-    }
-  }
+  const delivered = await publish(env, batch, [{ image: photo, label: look.label }], id);
+  return !delivered
+    ? 'הלוק מהארון נשמר. השליחה לטלגרם נכשלה'
+    : 'הלוק מהארון נשמר לפי תאריך';
 }
 
 async function runInspiration(env, upload, kind, file, finish, { downloadGarment, sendImage, publish }) {
@@ -58,12 +45,7 @@ async function runInspiration(env, upload, kind, file, finish, { downloadGarment
   const source = await downloadGarment(env, file);
   const date = localDate();
   // The private upload identity, not a Telegram click, is the billing unit.
-  const id =
-    'insp_' +
-    (await digest(new TextEncoder().encode('inspiration:' + upload))).slice(
-      0,
-      24,
-    );
+  const id = 'insp_' + (await hashText('inspiration:' + upload)).slice(0, 24);
   const slot = await claimPaid(bucket, id, date);
   if (slot === 'limit')
     return 'הגעת למכסה של ' + monthlyRequestLimit + ' בקשות החודש';

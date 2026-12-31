@@ -13,6 +13,11 @@ import { selectReview } from '../repositories/purchases.js';
 import { ensureDocuments, initialDocuments } from '../repositories/state.js';
 import { headers, json, requireValid } from '../shared/http.js';
 
+function checkSize(request, limit) {
+  const size = Number(request.headers.get('Content-Length'));
+  requireValid(size > 0 && size <= limit, 413);
+}
+
 async function route(request, env) {
   const bucket = env.WARDROBE_BUCKET,
     key = new URL(request.url).pathname.slice(1);
@@ -39,8 +44,7 @@ async function route(request, env) {
         'application/x-www-form-urlencoded',
       415,
     );
-    const size = Number(request.headers.get('Content-Length'));
-    requireValid(size > 0 && size <= 65536, 413);
+    checkSize(request, 65536);
     return telegramUpdate(
       env,
       Object.fromEntries(new URLSearchParams(await request.text())),
@@ -52,8 +56,7 @@ async function route(request, env) {
       await permittedTicket(auth, env.LOOK_PUBLISH_TOKEN, /^reviews$/),
       401,
     );
-    const size = Number(request.headers.get('Content-Length'));
-    requireValid(size > 0 && size <= 80, 413);
+    checkSize(request, 80);
     const data = await request.json();
     requireValid(
       data &&
@@ -80,8 +83,7 @@ async function route(request, env) {
       ),
       401,
     );
-    const length = Number(request.headers.get('Content-Length'));
-    requireValid(length > 0 && length <= 80, 413);
+    checkSize(request, 80);
     const data = await request.json();
     requireValid(
       data && Object.keys(data).length === 1 && typeof data.liked === 'boolean',
@@ -109,15 +111,8 @@ async function route(request, env) {
     return json({ ready: Object.keys(initialDocuments) });
   }
   if (method === 'POST' || method === 'PATCH') {
-    const size = Number(request.headers.get('Content-Length'));
-    requireValid(
-      size > 0 &&
-        size <=
-          (method === 'PATCH' || granting
-            ? 4096
-            : (publishing ? 37 : 13) * 1024 * 1024),
-      413,
-    );
+    const limit = method === 'PATCH' || granting ? 4096 : (publishing ? 37 : 13) * 1024 * 1024;
+    checkSize(request, limit);
   }
   if (granting) return issueTicket(request, env);
   if (publishing) return publish(await request.formData(), env, ticket?.scope);

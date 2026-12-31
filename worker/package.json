@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "wrangler dev",
     "deploy": "wrangler deploy",
-    "test": "node test.mjs && node --test architecture.test.mjs telegram.test.mjs selfie.test.mjs critique.test.mjs",
+    "test": "node test.mjs && node --test architecture.test.mjs shared.test.mjs telegram.test.mjs selfie.test.mjs critique.test.mjs",
     "backfill": "node backfill.mjs",
     "build": "esbuild src/index.js --bundle --format=esm --platform=browser --target=es2022 --charset=utf8 --outfile=dist/worker.js",
     "pretest": "npm run build"

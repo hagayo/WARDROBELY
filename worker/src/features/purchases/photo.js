@@ -41,8 +41,7 @@ export async function extractPurchase(env, source, category, description) {
   const slot = await claimPaid(env.WARDROBE_BUCKET, 'isolate:' + crypto.randomUUID(), localDate());
   requireValid(slot === 'ok', 429, 'Monthly limit');
   try {
-    const file = await isolate(env, asDataUrl(original.data), { category, description });
-    requireValid((await jpeg(file)).hash !== original.hash);
+    const { file } = await isolate(env, asDataUrl(original.data), { category, description }, original.hash);
     return file;
   } catch {
     // Never fall back to publishing the person when extraction fails.

@@ -1,6 +1,4 @@
-import { digest } from '../../shared/values.js';
-
-const hash = (text) => digest(new TextEncoder().encode(text));
+import { hashText } from '../../shared/values.js';
 
 const canSelect = (p) =>
   ['new', 'possible'].includes(p.status) && !p.failed && !p.saved;
@@ -38,7 +36,7 @@ function take(records, id, revision, op) {
 }
 
 async function snapshot(items, ownRefs = []) {
-  return hash(
+  return hashText(
     JSON.stringify(
       items
         .filter((item) => !ownRefs.includes(item.uploadRef))
@@ -53,4 +51,4 @@ async function snapshot(items, ownRefs = []) {
   );
 }
 
-export { take, snapshot, hash, pending, approved, canSelect };
+export { take, snapshot, pending, approved, canSelect };
