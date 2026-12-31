@@ -2,6 +2,16 @@
 
 For Dashboard deployment paste dist/worker.js as an ES module with the existing WARDROBE_BUCKET binding to wardrobely. Configure distinct random secrets WARDROBE_ADMIN_TOKEN and LOOK_PUBLISH_TOKEN (32 random bytes each, hex encoded). Never commit secrets or place them in a URL or task prompt. Keep direct bucket access disabled. Public reads include the profile photo.
 
+## 6.7.1 - Shared workflows
+
+Run `npm test` to build the Worker and check the shared workflows. The Dashboard bundle reports `wardrobely-6.7.1`. Existing bindings, storage formats and Make routes stay in place.
+
+- Use `services/vision.js` for structured requests, wardrobe references and image edits. Each feature owns its prompt, input order and result checks.
+- Use `bot/state.js` for atomic upload transitions and `bot/messages.js` for message edits. Select the fallback appropriate to the current keyboard.
+- Pass generated or uploaded outfits to `publishOutfits`. Only the archive commit is retried on conflict. The public route keeps its single publication attempt.
+- Use `updateLedger` for private read-modify-write operations. Its callback can run again on contention. Returning a result without a value skips the write. Keep side effects outside the callback.
+- Treat the bytes returned by `jpeg` as read-only. Repeated checks share a single read and digest per File object.
+
 ## 6.7.0 - Worker architecture
 
 The deployment entry remains `src/index.js`. Run `npm test` to rebuild the Dashboard bundle and run the local tests. The health endpoint now reports `wardrobely-6.7.0`. This release requires no migration, binding changes or changes to Make.

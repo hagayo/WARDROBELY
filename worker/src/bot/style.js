@@ -1,11 +1,10 @@
 import { monthlyRequestLimit } from '../config/limits.js';
 import { button, site } from './menu.js';
-import { say } from './messages.js';
-import { uploadLedger } from './state.js';
+import { conversation, say } from './messages.js';
+import { claimUpload } from './state.js';
 import { analyzePortrait, renderComparison } from '../features/personal-style/models.js';
-import { downloadGarment, sendImage, telegram } from '../integrations/telegram.js';
+import { downloadGarment, sendImage } from '../integrations/telegram.js';
 import { photoKey, readStyle, saveStyle } from '../repositories/personal-style.js';
-import { changeRecords } from '../repositories/state.js';
 import { styleFailure } from '../services/model-errors.js';
 import { claimPaid } from '../services/quota.js';
 import { localDate } from '../shared/values.js';
@@ -69,21 +68,13 @@ export async function styleAction(env, u, id, op, ack) {
   const bucket = env.WARDROBE_BUCKET;
   // Consume the file reference before any remote call. Concurrent clicks
   // and replayed Make deliveries can never trigger another paid attempt.
-  const file = await changeRecords(bucket, uploadLedger, (records) => {
-    const row = records[id];
+  const file = await claimUpload(bucket, id, ack, (row, records) => {
     if (row?.mode !== 'style' || !row.file) return null;
     records[id] = { expires: row.expires };
     return row.file;
   });
-  if (!file) return ack('הבקשה כבר טופלה או פגה');
-  await ack();
-  const status = (text) =>
-    telegram(env, 'editMessageText', {
-      chat_id: env.TELEGRAM_CHAT_ID,
-      message_id: Number(u.messageId),
-      text,
-      reply_markup: { inline_keyboard: [] },
-    }).catch(() => say(env, text));
+  if (!file) return;
+  const { status } = conversation(env, u.messageId);
   if (op === 'cancel') return status('האבחון בוטל');
   if (!env.OPENAI_API_KEY) return status('האבחון בתשלום אינו פעיל כרגע');
   const previous = await readStyle(bucket);

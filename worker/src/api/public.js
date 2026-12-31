@@ -4,7 +4,7 @@ import { archiveKey, catalogKey, imageKey } from '../domain/wardrobe.js';
 import { botReady, bridgeReady } from '../integrations/telegram.js';
 import { readLibrary } from '../repositories/inspirations.js';
 import { initialDocuments, readState } from '../repositories/state.js';
-import { headers, json, requireValid } from '../shared/http.js';
+import { serveObject, json, requireValid } from '../shared/http.js';
 
 async function readPublic(bucket, key, env) {
   if (key === 'health') {
@@ -13,7 +13,7 @@ async function readPublic(bucket, key, env) {
     return json(
       {
         status: ready ? 'ready' : 'missing',
-        version: 'wardrobely-6.7.0',
+        version: 'wardrobely-6.7.1',
         backgroundRemovalConfigured:
           typeof env.WARDROBE_IMAGES?.input === 'function',
         itemGrants: 'item-v1',
@@ -68,15 +68,7 @@ async function readPublic(bucket, key, env) {
       [catalogKey, archiveKey, 'profile/full-body.jpg'].includes(key),
       404,
     );
-  const object = await bucket.get(key);
-  requireValid(object, 404);
-  return new Response(object.body, {
-    headers: {
-      ...headers,
-      'Content-Type': key.endsWith('.jpg') ? 'image/jpeg' : 'application/json',
-      ETag: object.httpEtag,
-    },
-  });
+  return serveObject(bucket, key);
 }
 
 export { readPublic };

@@ -1,7 +1,7 @@
 import { reviewLimit as limit } from '../config/limits.js';
 import { catalogKey } from '../domain/wardrobe.js';
 import { indexKey, readReviews, reviewKind } from './review-index.js';
-import { createImage, readState } from './state.js';
+import { writeJson, createImage, readState } from './state.js';
 import { jpeg } from '../services/jpeg.js';
 import { json, requireValid } from '../shared/http.js';
 
@@ -16,14 +16,7 @@ async function changeReviews(bucket, apply) {
     const pending = rows.filter((row) => row.liked !== true);
     const removed = [...favorites.splice(limit), ...pending.splice(limit)];
     const kept = [...favorites, ...pending];
-    const saved = await bucket.put(
-      indexKey,
-      JSON.stringify({ version: 2, favorites, pending }),
-      {
-        onlyIf: etag ? { etagMatches: etag } : { etagDoesNotMatch: '*' },
-        httpMetadata: { contentType: 'application/json' },
-      },
-    );
+    const saved = await writeJson(bucket, indexKey, { version: 2, favorites, pending }, etag);
     if (!saved) continue;
     const keys = removed
       .filter(

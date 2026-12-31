@@ -3,7 +3,7 @@ import { allocateBatch } from '../../services/grants.js';
 import { archiveKey, catalogKey } from '../../domain/wardrobe.js';
 import { renderOutfit, style } from './styling.js';
 import { readState } from '../../repositories/state.js';
-import { availableItems, verifyItems } from '../../repositories/wardrobe.js';
+import { availableItems, canBuildLook, verifyItems } from '../../repositories/wardrobe.js';
 import { claimPaid } from '../../services/quota.js';
 import { localDate } from '../../shared/values.js';
 
@@ -25,8 +25,7 @@ async function newLooks(env, id, request, { say, publish }) {
     );
   const items = availableItems(catalog);
   if (
-    !items.some((x) => x.category === 'pants') ||
-    !items.some((x) => ['shirts', 'sweaters'].includes(x.category)) ||
+    !canBuildLook(items) ||
     !(await bucket.head('profile/full-body.jpg'))
   )
     return say(env, 'חסרים פריטים או תמונת גוף');
@@ -48,27 +47,12 @@ async function newLooks(env, id, request, { say, publish }) {
     return say(env, 'לא נמצאו שלושה שילובים מתאימים. לא הופעלה יצירת תמונות.');
   const files = await Promise.all(plan.map((look) => renderOutfit(env, look)));
   await verifyItems(bucket, catalog, plan);
-  const form = new FormData();
-  files.forEach((file, i) => {
-    form.append('image', file);
-    form.append('label', plan[i].label);
-  });
-  for (let i = 0; i < 3; i++) {
-    try {
-      const result = await publish(form, env, batch);
-      if (
-        result.status === 201 &&
-        result.headers.get('X-Telegram-Delivery') !== '3/3'
-      )
-        await say(
-          env,
-          'הלוקים נשמרו באתר. כדי לקבל אותם שוב שלח ״היום״.',
-        ).catch(() => {});
-      return;
-    } catch (err) {
-      if (err.status !== 409 || i === 2) throw err;
-    }
-  }
+  const outfits = files.map((image, i) => ({ image, label: plan[i].label }));
+  if (!(await publish(env, batch, outfits)))
+    await say(
+      env,
+      'הלוקים נשמרו באתר. כדי לקבל אותם שוב שלח ״היום״.',
+    ).catch(() => {});
 }
 
 export { newLooks };

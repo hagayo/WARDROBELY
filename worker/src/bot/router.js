@@ -11,7 +11,7 @@ import {
   suitcaseButton,
   todayButton,
 } from './menu.js';
-import { publish } from './publish.js';
+import { publishOutfits as publish } from './publish.js';
 import { say } from './messages.js';
 import { clearPhotoRequest, offerUpload, requestPhoto } from './photo-request.js';
 import { openReviews } from './purchases.js';

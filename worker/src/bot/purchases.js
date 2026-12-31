@@ -1,7 +1,7 @@
 import { ticketLifetime, monthlyRequestLimit } from '../config/limits.js';
 import { signTicket } from '../services/grants.js';
 import { button, site } from './menu.js';
-import { say } from './messages.js';
+import { conversation, say } from './messages.js';
 import { purchaseCaption } from '../features/purchases/advice.js';
 import { buyReview, repairPurchase } from '../features/purchases/checkout.js';
 import { reviewGarment } from '../features/purchases/fitting.js';
@@ -52,11 +52,7 @@ export async function reviewHeart(env, u, id, liked, ack) {
   return refreshReview(env, u, entry);
 }
 async function refreshReview(env, u, entry) {
-  await telegram(env, 'editMessageReplyMarkup', {
-    chat_id: env.TELEGRAM_CHAT_ID,
-    message_id: Number(u.messageId),
-    reply_markup: markup(entry),
-  }).catch(() => {});
+  await conversation(env, u.messageId).buttons(markup(entry)).catch(() => {});
 }
 function extractionError(error) {
   if (error.status === 429) return 'מכסת הבקשות החודשית נוצלה.';
@@ -72,12 +68,7 @@ export async function repairGarment(env, u, id, confirmed, ack) {
       return say(env, 'בתמונת הפריט בארון מופיע אדם? אפשר להחליף אותה בתמונת הבגד בלבד.', {
         inline_keyboard: [[button('כן, חלץ את הבגד בתשלום', 'isolate:' + id)]],
       });
-    if (confirmed) {
-      await telegram(env, 'editMessageText', {
-        chat_id: env.TELEGRAM_CHAT_ID, message_id: Number(u.messageId),
-        text: 'תמונת הבגד עודכנה בארון.', reply_markup: { inline_keyboard: [] },
-      }).catch(() => say(env, 'תמונת הבגד עודכנה בארון.'));
-    }
+    if (confirmed) await conversation(env, u.messageId).status('תמונת הבגד עודכנה בארון.');
   } catch (error) {
     return say(env, extractionError(error) || (error.status === 404
       ? 'הפריט כבר לא זמין בארון.' : 'עדכון התמונה לא אושר. בדוק את הארון.'));

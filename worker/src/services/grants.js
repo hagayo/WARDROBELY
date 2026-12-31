@@ -1,9 +1,9 @@
 import { ticketLifetime } from '../config/limits.js';
 import { matches } from '../shared/auth.js';
 import { archiveKey } from '../domain/wardrobe.js';
-import { ensureDocuments, readState } from '../repositories/state.js';
+import { ensureDocuments, readState, updateLedger } from '../repositories/state.js';
 import { json, requireValid } from '../shared/http.js';
-import { digest, localDate } from '../shared/values.js';
+import { hashText, localDate } from '../shared/values.js';
 
 // The existing Make broker transports either a look batch or an item
 // commitment in its "batch" field. Their signed namespaces never intersect.
@@ -32,13 +32,11 @@ async function allocateBatch(bucket, date, requestId) {
   requireValid(
     typeof requestId === 'string' && /^[a-zA-Z0-9:_-]{8,100}$/.test(requestId),
   );
-  const fingerprint = await digest(new TextEncoder().encode(requestId));
+  const fingerprint = await hashText(requestId);
   const key = 'internal/sequence/' + date + '.json';
   const prefix = date + '-';
-  for (let attempt = 0; attempt < 8; attempt++) {
-    const previous = await bucket.get(key);
-    const ledger = previous ? await previous.json() : { last: 0, requests: {} };
-    if (ledger.requests[fingerprint]) return ledger.requests[fingerprint];
+  return updateLedger(bucket, key, async (ledger = { last: 0, requests: {} }) => {
+    if (ledger.requests[fingerprint]) return { result: ledger.requests[fingerprint] };
     const archive = (await readState(bucket, archiveKey)).value;
     for (const entry of archive) {
       if (entry.batch.startsWith(prefix))
@@ -50,16 +48,8 @@ async function allocateBatch(bucket, date, requestId) {
       batch = prefix + String(ledger.last).padStart(2, '0');
     } while (await bucket.head('internal/' + batch + '.json'));
     ledger.requests[fingerprint] = batch;
-    if (
-      await bucket.put(key, JSON.stringify(ledger), {
-        onlyIf: previous
-          ? { etagMatches: previous.etag }
-          : { etagDoesNotMatch: '*' },
-      })
-    )
-      return batch;
-  }
-  throw json({ error: 'Allocation busy. Retry with the same requestId.' }, 409);
+    return { value: ledger, result: batch };
+  }, () => json({ error: 'Allocation busy. Retry with the same requestId.' }, 409), 8);
 }
 async function issueTicket(request, env) {
   const body = await request.json();

@@ -2,7 +2,7 @@ import { removeItem } from '../repositories/remove-item.js';
 import { critiqueAction } from './critique.js';
 import { feedback } from './delivery.js';
 import { addButton, button, closetButton, site } from './menu.js';
-import { say } from './messages.js';
+import { conversation, say } from './messages.js';
 import { clearPhotoRequest, requestPhoto } from './photo-request.js';
 import { purchaseGarment, repairGarment, reviewHeart } from './purchases.js';
 import { selfieAction } from './selfies.js';
@@ -30,13 +30,7 @@ async function closet(env, page = 0, edit) {
   rows.push([button('איך אני נראה?', 'closet:critique')]);
   const text = items.length ? 'בחר פריט לצפייה או להסרה' : 'הארון ריק',
     reply_markup = { inline_keyboard: rows };
-  if (edit)
-    return telegram(env, 'editMessageText', {
-      chat_id: env.TELEGRAM_CHAT_ID,
-      message_id: Number(edit),
-      text,
-      reply_markup,
-    });
+  if (edit) return conversation(env, edit).update(text, reply_markup);
   return say(env, text, reply_markup);
 }
 async function action(env, u) {
@@ -46,30 +40,21 @@ async function action(env, u) {
       callback_query_id: u.callback,
       text,
     }).catch(() => {});
-  if (u.data === 'closet:critique') {
+  const start = /^closet:(critique|selfie|add|style)$/.exec(u.data);
+  if (start || u.data === 'style:new') {
     await ack();
-    return requestPhoto(env, 'critique', u.update);
+    if (start?.[1] === 'style' && await showStyle(env)) return;
+    const mode = start?.[1] ?? 'style';
+    return requestPhoto(env, mode === 'add' ? 'item' : mode, u.update);
   }
   const critique = /^fit:([a-f0-9]{24}):(skip|cancel|review|upgrade)$/.exec(
     u.data,
   );
   if (critique) return critiqueAction(env, u, critique[1], critique[2], ack);
-  if (u.data === 'closet:style' || u.data === 'style:new') {
-    await ack();
-    if (u.data === 'closet:style' && (await showStyle(env))) return;
-    return requestPhoto(env, 'style', u.update);
-  }
+
   const style = /^style:([a-f0-9]{24}):(run|cancel)$/.exec(u.data);
   if (style) return styleAction(env, u, style[1], style[2], ack);
-  if (u.data === 'closet:selfie') {
-    await ack();
-    return requestPhoto(env, 'selfie', u.update);
-  }
   if (u.data?.startsWith('sf:')) return selfieAction(env, u, ack);
-  if (u.data === 'closet:add') {
-    await ack();
-    return requestPhoto(env, 'item', u.update);
-  }
   const stop = /^stop:(\d{1,16})$/.exec(u.data);
   if (stop) {
     const cancelled = await clearPhotoRequest(env, stop[1]);
@@ -107,12 +92,8 @@ async function action(env, u) {
     (x) => x.id === id,
   );
   if (!item) return say(env, 'הפריט כבר לא בארון');
-  const change = (inline_keyboard) =>
-    telegram(env, 'editMessageReplyMarkup', {
-      chat_id: env.TELEGRAM_CHAT_ID,
-      message_id: Number(u.messageId),
-      reply_markup: { inline_keyboard },
-    });
+  const { buttons } = conversation(env, u.messageId);
+  const change = inline_keyboard => buttons({ inline_keyboard });
   const remove = [[button('הסרה מהארון', 'remove:' + id)]];
   if (op === 'i')
     return sendImage(env, item.image, item.description, {

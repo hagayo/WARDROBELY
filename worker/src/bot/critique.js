@@ -1,10 +1,8 @@
 import { critiqueChannel } from './critique-media.js';
 import { consent } from './critique-menu.js';
-import { say } from './messages.js';
-import { uploadLedger } from './state.js';
+import { conversation, say } from './messages.js';
+import { claimUpload, changeUploads } from './state.js';
 import { formatReview, runReview, runUpgrade } from '../features/critique/review.js';
-import { telegram } from '../integrations/telegram.js';
-import { changeRecords } from '../repositories/state.js';
 import { styleFailure } from '../services/model-errors.js';
 
 function setOccasion(records, id, occasion) {
@@ -30,9 +28,8 @@ export async function acceptOccasion(env, text, update) {
     .replace(/\p{Cf}/gu, '')
     .replace(/\s+/gu, ' ')
     .trim();
-  const result = await changeRecords(
+  const result = await changeUploads(
     env.WARDROBE_BUCKET,
-    uploadLedger,
     (records, now) => {
       const key = 'occasion:' + update;
       if (records[key]) return { duplicate: true };
@@ -69,8 +66,7 @@ export async function critiqueAction(env, u, id, op, ack) {
   const bucket = env.WARDROBE_BUCKET;
   // Consume each confirmation before the first download. Keep a tombstone
   // for duplicate delivery, without keeping a photo or report after upgrade.
-  const claim = await changeRecords(bucket, uploadLedger, (records, now) => {
-    const row = records[id];
+  const claim = await claimUpload(bucket, id, ack, (row, records, now) => {
     if (row?.mode !== 'critique' || !row.file) return null;
     if (op === 'skip') return setOccasion(records, id, '');
     if (op === 'cancel') {
@@ -80,30 +76,15 @@ export async function critiqueAction(env, u, id, op, ack) {
     records[id] = { step: 'consumed', expires: now + 86400000 };
     return row;
   });
-  if (!claim) return ack('הבקשה כבר טופלה או פגה');
-  await ack();
-  const reply = (text, reply_markup = { inline_keyboard: [] }) =>
-    say(env, text, reply_markup);
-  const target = {
-    chat_id: env.TELEGRAM_CHAT_ID,
-    message_id: Number(u.messageId),
-  };
-  const edit = (text, reply_markup = { inline_keyboard: [] }) =>
-    telegram(env, 'editMessageText', { ...target, text, reply_markup }).catch(
-      () => reply(text, reply_markup),
-    );
+  if (!claim) return;
+  const { reply, edit, update } = conversation(env, u.messageId);
   if (op === 'cancel') return edit('הביקורת בוטלה');
   if (op === 'skip') {
     const offer = consent(id, '');
     return edit(offer.text, offer.reply_markup);
   }
   const upgrade = op === 'upgrade';
-  if (upgrade)
-    await telegram(env, 'editMessageText', {
-      ...target,
-      text: formatReview(claim.review),
-      reply_markup: { inline_keyboard: [] },
-    }).catch(() => {});
+  if (upgrade) await update(formatReview(claim.review)).catch(() => {});
   const notify = upgrade ? reply : edit;
   if (!env.OPENAI_API_KEY) return notify('שירות הבינה אינו זמין כרגע.');
   try {

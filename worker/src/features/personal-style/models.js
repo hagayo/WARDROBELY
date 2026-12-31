@@ -1,25 +1,13 @@
-import {
-  analysisModel,
-  analysisTimeoutMs,
-  comparisonTimeoutMs,
-  imageModel,
-  imageQuality,
-  outputCompression,
-  outputFormat,
-} from '../../config/models.js';
-import { openai } from '../../integrations/openai.js';
+import { hebrew, responseText } from '../../services/model-output.js';
+import { analyzeImage, editImage, photo, record, user } from '../../services/vision.js';
+import { comparisonTimeoutMs } from '../../config/models.js';
 import { compareShirts, personalStyle } from '../../prompts/personal-style.js';
 import { garmentFile } from '../../services/garment-file.js';
 import { asDataUrl, imageBytes } from '../../services/image-data.js';
 import { StyleError } from '../../services/model-errors.js';
 
 const string = { type: 'string' };
-const record = (properties) => ({
-  type: 'object',
-  properties,
-  additionalProperties: false,
-  required: Object.keys(properties),
-});
+
 const description = { name: string, reason: string };
 const schema = record({
   usable: { type: 'boolean' },
@@ -35,51 +23,12 @@ const schema = record({
   styles: { type: 'array', maxItems: 3, items: record(description) },
 });
 
-export function hebrew(value, max, field) {
-  if (typeof value !== 'string')
-    throw new StyleError('missing_text', 'חסר טקסט בשדה ' + field + '.');
-  // Formatting marks and line wrapping are common in Hebrew. Strip these
-  // before validating length and links. Allow punctuation such as חום/דבש.
-  const text = value
-    .normalize('NFC')
-    .replace(/\p{Cf}/gu, '')
-    .replace(/\s+/gu, ' ')
-    .trim();
-  if (!/[א-ת]/u.test(text))
-    throw new StyleError(
-      'language',
-      'לא התקבל טקסט בעברית בשדה ' + field + '.',
-    );
-  if (
-    /[\p{Cc}<>@]|www\.|https?:|:\/\/|\/\/|\b[a-z0-9-]+(?:\.[a-z0-9-]+)*\.[a-z]{2,}\b/iu.test(
-      text,
-    )
-  )
-    throw new StyleError(
-      'unsafe_text',
-      'נמצא קישור או תו אסור בשדה ' + field + '.',
-    );
-  if (text.length > max)
-    throw new StyleError(
-      'length',
-      'הטקסט בשדה ' + field + ' חורג מהמגבלה של ' + max + ' תווים.',
-    );
-  return text;
-}
-
 function parseStyle(result) {
   if (result?.status === 'incomplete')
     throw new StyleError('incomplete', 'שירות הבינה החזיר תשובה חלקית.');
   if (result?.status === 'failed' || result?.error)
     throw new StyleError('failed', 'שירות הבינה דיווח על כשל ביצירת האבחון.');
-  const content = Array.isArray(result?.output)
-    ? result.output
-        .filter((x) => x?.type === 'message' && Array.isArray(x.content))
-        .flatMap((x) => x.content)
-    : [];
-  if (content.some((x) => x?.type === 'refusal'))
-    throw new StyleError('refusal', 'המודל סירב לנתח את התמונה.');
-  const text = content.find((x) => x?.type === 'output_text')?.text;
+  const text = responseText(result, 'המודל סירב לנתח את התמונה.', true);
   if (typeof text !== 'string' || !text.trim())
     throw new StyleError('empty', 'השירות לא החזיר טקסט לאבחון.');
   let data;
@@ -127,53 +76,14 @@ function parseStyle(result) {
 }
 
 export async function analyzePortrait(env, portrait) {
-  const result = await openai(
-    env,
-    'responses',
-    {
-      model: analysisModel,
-      instructions: personalStyle,
-      input: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'input_image',
-              image_url: asDataUrl(portrait),
-              detail: 'high',
-            },
-          ],
-        },
-      ],
-      text: {
-        format: {
-          type: 'json_schema',
-          name: 'personal_style',
-          strict: true,
-          schema,
-        },
-      },
-    },
-    analysisTimeoutMs,
-  );
+  const input = [user([photo(asDataUrl(portrait))])];
+  const result = await analyzeImage(env, 'personal_style', personalStyle, input, schema);
   return parseStyle(result);
 }
 
 export async function renderComparison(env, portrait, colors) {
-  const result = await openai(
-    env,
-    'images/edits',
-    {
-      model: imageModel,
-      images: [{ image_url: asDataUrl(portrait) }],
-      prompt: compareShirts(colors),
-      size: '2304x768',
-      quality: imageQuality,
-      n: 1,
-      output_format: outputFormat,
-      output_compression: outputCompression,
-    },
-    comparisonTimeoutMs,
+  const result = await editImage(
+    env, [asDataUrl(portrait)], compareShirts(colors), '2304x768', comparisonTimeoutMs,
   );
   try {
     return garmentFile(imageBytes(result), { width: 2304, height: 768 });

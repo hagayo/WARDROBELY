@@ -42,9 +42,7 @@ async function scan(env, id, row, { downloadGarment, menu, message }) {
 // Private document delivery preserves the exact JPEG the owner reviewed.
 // Only its file reference and checksum enter the private, expiring ledger.
 async function preview(env, sourceUrl, row, piece, sendPreview) {
-  const file = await isolate(env, sourceUrl, piece);
-  const { hash: checksum } = await jpeg(file);
-  requireValid(checksum !== row.sourceHash);
+  const { file, hash: checksum } = await isolate(env, sourceUrl, piece, row.sourceHash);
   const ref = await sendPreview(env, file, row, piece);
   requireValid(
     typeof ref === 'string' &&

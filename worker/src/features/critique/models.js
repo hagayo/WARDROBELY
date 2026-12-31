@@ -1,65 +1,20 @@
+import { analyzeImage, data as words, editImage, photo, record, user, wardrobe } from '../../services/vision.js';
 import { media } from '../../config/media.js';
-import {
-  analysisModel,
-  analysisTimeoutMs,
-  imageModel,
-  imageQuality,
-  imageTimeoutMs,
-  outputCompression,
-  outputFormat,
-} from '../../config/models.js';
-import { hebrew } from '../personal-style/models.js';
-import { openai } from '../../integrations/openai.js';
+import { hebrew, responseText } from '../../services/model-output.js';
 import { critiquePrompt, editPrompt, upgradePrompt } from '../../prompts/critique.js';
 import { garmentFile } from '../../services/garment-file.js';
 import { asDataUrl, imageBytes } from '../../services/image-data.js';
 import { StyleError } from '../../services/model-errors.js';
 
 const string = { type: 'string' };
-const words = (data) => ({ type: 'input_text', text: JSON.stringify(data) });
-const photo = (image_url, detail = 'low') => ({
-  type: 'input_image',
-  image_url,
-  detail,
-});
 
 async function ask(env, name, instructions, content, properties) {
-  const result = await openai(
-    env,
-    'responses',
-    {
-      model: analysisModel,
-      instructions,
-      input: [{ role: 'user', content }],
-      text: {
-        format: {
-          type: 'json_schema',
-          name,
-          strict: true,
-          schema: {
-            type: 'object',
-            properties,
-            required: Object.keys(properties),
-            additionalProperties: false,
-          },
-        },
-      },
-    },
-    analysisTimeoutMs,
-  );
+  const result = await analyzeImage(env, name, instructions, [user(content)], record(properties));
   if (result?.status === 'incomplete')
     throw new StyleError('incomplete', 'התקבלה תשובה חלקית.');
-  const parts = Array.isArray(result?.output)
-    ? result.output
-        .filter((m) => m?.type === 'message')
-        .flatMap((m) => m.content || [])
-    : [];
-  if (parts.some((x) => x?.type === 'refusal'))
-    throw new StyleError('refusal', 'המודל לא הצליח להעריך את התמונה.');
+  const text = responseText(result, 'המודל לא הצליח להעריך את התמונה.');
   try {
-    const answer = JSON.parse(
-      parts.find((x) => x?.type === 'output_text').text,
-    );
+    const answer = JSON.parse(text);
     if (!answer || result.error || result.status === 'failed') throw Error();
     return answer;
   } catch {
@@ -105,10 +60,7 @@ export async function critique(env, selfie, context) {
 }
 
 export async function selectSwap(env, selfie, context, items) {
-  const refs = items.flatMap(({ id, category, description, image, shorts }) => [
-    words({ id, category, description, shorts }),
-    photo(media + image),
-  ]);
+  const refs = wardrobe(items);
   const data = await ask(
     env,
     'outfit_swap',
@@ -135,21 +87,7 @@ export async function selectSwap(env, selfie, context, items) {
 }
 
 export async function editSelfie(env, selfie, swap) {
-  const result = await openai(
-    env,
-    'images/edits',
-    {
-      model: imageModel,
-      size: '1024x1536',
-      n: 1,
-      quality: imageQuality,
-      output_format: outputFormat,
-      output_compression: outputCompression,
-      images: [{ image_url: selfie }, { image_url: media + swap.item.image }],
-      prompt: editPrompt(swap.current),
-    },
-    imageTimeoutMs,
-  );
+  const result = await editImage(env, [selfie, media + swap.item.image], editPrompt(swap.current));
   try {
     return garmentFile(imageBytes(result), { width: 1024, height: 1536 });
   } catch {

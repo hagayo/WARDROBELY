@@ -1,7 +1,5 @@
-import { media } from '../../config/media.js';
-import { analysisModel, analysisTimeoutMs } from '../../config/models.js';
-import { categories } from '../../domain/wardrobe.js';
-import { openai } from '../../integrations/openai.js';
+import { analyzeImage, firstAnswer, photo, record, user, wardrobe } from '../../services/vision.js';
+import { isWardrobeItem } from '../../repositories/wardrobe.js';
 import { identifyClothes } from '../../prompts/selfies.js';
 import { garmentKinds } from '../../repositories/review-index.js';
 import { asDataUrl } from '../../services/image-data.js';
@@ -14,72 +12,13 @@ const fields = {
   status: { type: 'string', enum: ['new', 'existing', 'possible', 'unclear'] },
   match: { type: 'string' },
 };
-const schema = {
-  type: 'object',
-  additionalProperties: false,
-  required: ['items'],
-  properties: {
-    items: {
-      type: 'array',
-      maxItems: 12,
-      items: {
-        type: 'object',
-        additionalProperties: false,
-        properties: fields,
-        required: Object.keys(fields),
-      },
-    },
-  },
-};
+const schema = record({ items: { type: 'array', maxItems: 12, items: record(fields) } });
 
 export async function identify(env, source, items) {
-  const refs = items.flatMap(({ id, category, image, description, shorts }) => {
-    requireValid(
-      categories.has(category) &&
-        /^wardrobe\/[a-z]+\/[a-zA-Z0-9_-]+\.jpg$/.test(image),
-    );
-    return [
-      {
-        type: 'input_text',
-        text: JSON.stringify({ id, category, description, shorts }),
-      },
-      { type: 'input_image', image_url: media + image, detail: 'low' },
-    ];
-  });
-  const result = await openai(
-    env,
-    'responses',
-    {
-      model: analysisModel,
-      instructions: identifyClothes,
-      input: [
-        {
-          role: 'user',
-          content: [
-            {
-              type: 'input_image',
-              image_url: asDataUrl(source),
-              detail: 'high',
-            },
-            ...refs,
-          ],
-        },
-      ],
-      text: {
-        format: {
-          type: 'json_schema',
-          name: 'selfie_items',
-          strict: true,
-          schema,
-        },
-      },
-    },
-    analysisTimeoutMs,
-  );
-  const { items: pieces } = JSON.parse(
-    result.output
-      .find((x) => x.type === 'message')
-      .content.find((x) => x.type === 'output_text').text,
+  for (const item of items) requireValid(isWardrobeItem(item));
+  const input = user([photo(asDataUrl(source)), ...wardrobe(items)]);
+  const { items: pieces } = firstAnswer(
+    await analyzeImage(env, 'selfie_items', identifyClothes, [input], schema),
   );
   requireValid(Array.isArray(pieces) && pieces.length <= 12);
   const seen = new Set();

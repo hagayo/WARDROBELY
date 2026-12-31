@@ -1,4 +1,4 @@
-import { createImage } from './state.js';
+import { writeJson, createImage } from './state.js';
 import { jpeg } from '../services/jpeg.js';
 import { requireValid } from '../shared/http.js';
 
@@ -24,20 +24,10 @@ export async function styleHints(bucket) {
 
 export async function saveStyle(bucket, prior, id, report, photo) {
   if (photo) await createImage(bucket, photoKey(id), await jpeg(photo), false);
-  const saved = await bucket.put(
-    key,
-    JSON.stringify({
-      id,
-      summary: report.summary,
-      colors: report.colors,
-      styles: report.styles,
-      hasPhoto: !!photo,
-    }),
-    {
-      onlyIf: prior ? { etagMatches: prior.etag } : { etagDoesNotMatch: '*' },
-      httpMetadata: { contentType: 'application/json' },
-    },
-  );
+  const saved = await writeJson(bucket, key, {
+    id, summary: report.summary, colors: report.colors,
+    styles: report.styles, hasPhoto: !!photo,
+  }, prior?.etag);
   // A failed conditional write is definitive. Never delete the new image
   // on an ambiguous storage timeout, the report may already point at it.
   if (!saved && photo) await bucket.delete(photoKey(id));

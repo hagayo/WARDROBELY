@@ -3,7 +3,7 @@ import { readReviews } from './review-index.js';
 import { createImage, readState, saveState } from './state.js';
 import { jpeg } from '../services/jpeg.js';
 import { json, requireValid } from '../shared/http.js';
-import { digest, shortText } from '../shared/values.js';
+import { hashText, shortText } from '../shared/values.js';
 
 // Bootstrap from the existing catalog. Legacy UUIDs and Telegram hashes
 // are not sequence numbers. A deleted ID must never become a new button target.
@@ -33,7 +33,7 @@ async function addItem(
   const image = await jpeg(file);
   if (grant) {
     const input = [kind, description, image.hash].join('\n');
-    const expected = 'item-' + (await digest(new TextEncoder().encode(input)));
+    const expected = 'item-' + (await hashText(input));
     requireValid(grant.scope === expected, 403, 'Item does not match grant');
     // Replays and parallel imports of identical JPEGs share a single claim.
     uploadId = 'image:' + image.hash;
@@ -42,7 +42,7 @@ async function addItem(
   // Keep retries independent of the public item ID. Never store a callback
   // token, Telegram file ID or message ID in the public catalog.
   const uploadRef = uploadId
-    ? await digest(new TextEncoder().encode('retry:' + uploadId))
+    ? await hashText('retry:' + uploadId)
     : undefined;
   let number = 0,
     pending;

@@ -11,3 +11,16 @@ function requireValid(condition, status = 400, message = 'Invalid request') {
 }
 
 export { headers, json, requireValid };
+
+// Call only after the route has checked access to this specific key.
+export async function serveObject(bucket, key, includeEtag = true) {
+  const object = await bucket.get(key);
+  requireValid(object, 404);
+  return new Response(object.body, {
+    headers: {
+      ...headers,
+      'Content-Type': key.endsWith('.jpg') ? 'image/jpeg' : 'application/json',
+      ...(includeEtag && { ETag: object.httpEtag }),
+    },
+  });
+}

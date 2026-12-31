@@ -1,7 +1,6 @@
+import { analyzeImage, data, firstAnswer, photo, record, user, wardrobe } from '../../services/vision.js';
 import { bodyPhoto, media } from '../../config/media.js';
-import { analysisModel, analysisTimeoutMs } from '../../config/models.js';
 import { categories } from '../../domain/wardrobe.js';
-import { openai } from '../../integrations/openai.js';
 import { inspirationFitting, inspirationSelection } from '../../prompts/inspirations.js';
 import { outfitFitting, outfitSelection } from '../../prompts/looks.js';
 import { applyPersonalStyle } from '../../prompts/personal-style.js';
@@ -15,12 +14,7 @@ async function style(env, items, request, history, reference) {
     type: 'array',
     items: { type: 'string', enum: items.map((x) => x.id) },
   };
-  const look = {
-    type: 'object',
-    additionalProperties: false,
-    required: ['items', 'label'],
-    properties: { items: ids, label: { type: 'string' } },
-  };
+  const look = record({ items: ids, label: { type: 'string' } });
   if (reference) {
     const coats = items.filter(x => x.category === 'coats').map(x => x.id);
     look.properties = {
@@ -31,52 +25,17 @@ async function style(env, items, request, history, reference) {
     };
     look.required = Object.keys(look.properties);
   }
-  const schema = {
-    type: 'object',
-    additionalProperties: false,
-    properties: { excluded: ids, looks: { type: 'array', items: look } },
-    required: ['excluded', 'looks'],
-  };
-  const photo = (url) => ({
-    type: 'input_image',
-    image_url: url,
-    detail: 'low',
-  });
-  const words = (text) => ({ type: 'input_text', text });
+  const schema = record({ excluded: ids, looks: { type: 'array', items: look } });
   const hints = await styleHints(env.WARDROBE_BUCKET);
-  const result = await openai(
-    env,
-    'responses',
-    {
-      model: analysisModel,
-      instructions:
-        (reference ? inspirationSelection : outfitSelection) +
-        (!reference && hints.personalStyle ? applyPersonalStyle : ''),
-
-      input: [
-        {
-          role: 'user',
-          content: [
-            words(JSON.stringify({ request, history, ...hints })),
-            ...(reference ? [{ ...photo(reference), detail: 'high' }] : []),
-            photo(bodyPhoto),
-            ...items.flatMap(({ id, category, description, image, shorts }) => [
-              words(JSON.stringify({ id, category, description, shorts })),
-              photo(media + image),
-            ]),
-          ],
-        },
-      ],
-      text: {
-        format: { type: 'json_schema', name: 'wardrobe', strict: true, schema },
-      },
-    },
-    analysisTimeoutMs,
-  );
-  const message = result.output.find((x) => x.type === 'message');
-  const plan = JSON.parse(
-    message.content.find((x) => x.type === 'output_text').text,
-  );
+  const instructions = (reference ? inspirationSelection : outfitSelection) +
+    (!reference && hints.personalStyle ? applyPersonalStyle : '');
+  const input = user([
+    data({ request, history, ...hints }),
+    ...(reference ? [photo(reference)] : []),
+    photo(bodyPhoto, 'low'),
+    ...wardrobe(items),
+  ]);
+  const plan = firstAnswer(await analyzeImage(env, 'wardrobe', instructions, [input], schema));
   if (!Array.isArray(plan.looks) || plan.looks.length !== (reference ? 1 : 3))
     return null;
   if (reference) requireValid(plan.excluded.length === 0);

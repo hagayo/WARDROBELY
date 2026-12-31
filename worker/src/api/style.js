@@ -1,5 +1,5 @@
 import { photoKey, readStyle } from '../repositories/personal-style.js';
-import { headers, json, requireValid } from '../shared/http.js';
+import { serveObject, json, requireValid } from '../shared/http.js';
 
 export async function publicStyle(bucket, image, version) {
   const report = await readStyle(bucket);
@@ -11,9 +11,5 @@ export async function publicStyle(bucket, image, version) {
     styles: styles.map(({ name, reason }) => ({ name, reason })),
   });
   requireValid(hasPhoto, 404);
-  const photo = await bucket.get(photoKey(report.id));
-  requireValid(photo, 404);
-  return new Response(photo.body, {
-    headers: { ...headers, 'Content-Type': 'image/jpeg' },
-  });
+  return serveObject(bucket, photoKey(report.id), false);
 }

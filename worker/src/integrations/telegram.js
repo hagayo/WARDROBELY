@@ -54,17 +54,18 @@ async function sendImage(env, key, caption, markup) {
   if (!file) throw Error('Image missing');
   return sendJpeg(env, await file.arrayBuffer(), caption, markup);
 }
-export async function sendJpeg(env, bytes, caption, markup) {
+export function sendJpeg(env, bytes, caption, markup) {
+  const image = new Blob([bytes], { type: 'image/jpeg' });
+  return sendMedia(env, image, 'wardrobely.jpg', caption, { markup });
+}
+
+export async function sendMedia(env, image, name, caption, { markup, asFile = false } = {}) {
+  const document = asFile || image.size > telegramPhotoMaxBytes;
   const data = new FormData();
   data.set('chat_id', env.TELEGRAM_CHAT_ID);
-  const document = bytes.byteLength > telegramPhotoMaxBytes;
-  data.set(
-    document ? 'document' : 'photo',
-    new Blob([bytes], { type: 'image/jpeg' }),
-    'wardrobely.jpg',
-  );
+  data.set(document ? 'document' : 'photo', image, name);
   data.set('caption', caption);
-  data.set('reply_markup', JSON.stringify(markup));
+  if (markup !== undefined) data.set('reply_markup', JSON.stringify(markup));
   return telegram(env, document ? 'sendDocument' : 'sendPhoto', data);
 }
 
